@@ -1,5 +1,14 @@
 import SwiftUI
 
+enum HLTab: Hashable {
+    case home
+    case catalog
+    case favorites
+    case history
+    case search
+    case account
+}
+
 struct HLSheetTarget: Identifiable {
     let id = UUID()
     let context: HLEpisodeContext
@@ -15,6 +24,9 @@ struct HentaiLATVApp: App {
 }
 
 struct HLRootTabContainer: View {
+    @ObservedObject private var session = HLSessionStore.shared
+
+    @State private var selectedTab: HLTab = .home
     @State private var navigationPath: [HLNavTarget] = []
     @State private var sheetTarget: HLSheetTarget?
     @State private var activeStream: HLPlayableStream?
@@ -23,13 +35,14 @@ struct HLRootTabContainer: View {
 
     var body: some View {
         NavigationStack(path: $navigationPath) {
-            TabView {
+            TabView(selection: $selectedTab) {
                 HLHomeView(
                     onOpenMedia: openMediaCard,
                     onPlayEpisode: { slug, number in
                         loadAndPlayEpisode(slug: slug, episodeNumber: number, showPicker: false)
                     }
                 )
+                .tag(HLTab.home)
                 .tabItem {
                     Label("Inicio", systemImage: "house.fill")
                 }
@@ -37,13 +50,17 @@ struct HLRootTabContainer: View {
                 HLCatalogView(
                     onOpenMedia: openMediaCard
                 )
+                .tag(HLTab.catalog)
                 .tabItem {
                     Label("Catálogo", systemImage: "square.grid.2x2.fill")
                 }
 
                 HLFavoritesView(
-                    onOpenMedia: openMediaCard
+                    onOpenMedia: openMediaCard,
+                    onExploreCatalog: { selectedTab = .catalog },
+                    onGoHome: { selectedTab = .home }
                 )
+                .tag(HLTab.favorites)
                 .tabItem {
                     Label("Favoritos", systemImage: "heart.fill")
                 }
@@ -52,8 +69,10 @@ struct HLRootTabContainer: View {
                     onOpenSlug: openMediaSlug,
                     onPlayEpisode: { slug, number in
                         loadAndPlayEpisode(slug: slug, episodeNumber: number, showPicker: false)
-                    }
+                    },
+                    onGoHome: { selectedTab = .home }
                 )
+                .tag(HLTab.history)
                 .tabItem {
                     Label("Historial", systemImage: "clock.arrow.circlepath")
                 }
@@ -61,9 +80,16 @@ struct HLRootTabContainer: View {
                 HLSearchView(
                     onOpenMedia: openMediaCard
                 )
+                .tag(HLTab.search)
                 .tabItem {
                     Label("Buscar", systemImage: "magnifyingglass")
                 }
+
+                HLAccountView()
+                    .tag(HLTab.account)
+                    .tabItem {
+                        Label("Cuenta", systemImage: session.isSignedIn ? "person.crop.circle.fill" : "person.crop.circle")
+                    }
             }
             .tabViewStyle(.sidebarAdaptable)
             .navigationDestination(for: HLNavTarget.self) { target in
@@ -98,6 +124,11 @@ struct HLRootTabContainer: View {
             Button("Aceptar", role: .cancel) {}
         } message: {
             Text(playbackError ?? "")
+        }
+        .task {
+            if session.isSignedIn {
+                await session.syncRemoteFavorites()
+            }
         }
     }
 

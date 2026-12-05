@@ -2,8 +2,11 @@ import SwiftUI
 
 struct HLFavoritesView: View {
     let onOpenMedia: (HLMediaCard) -> Void
+    let onExploreCatalog: () -> Void
+    let onGoHome: () -> Void
 
     @ObservedObject private var favorites = HLFavoritesStore.shared
+    @ObservedObject private var session = HLSessionStore.shared
 
     private let columns = [
         GridItem(.adaptive(minimum: 210, maximum: 250), spacing: 36)
@@ -12,12 +15,38 @@ struct HLFavoritesView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
-                Text("Favoritos (\(favorites.items.count))")
-                    .font(.title2.weight(.bold))
-                    .padding(.horizontal, 40)
+                HStack(spacing: 16) {
+                    Text("Favoritos (\(favorites.items.count))")
+                        .font(.title2.weight(.bold))
+
+                    Spacer()
+
+                    if session.isSignedIn {
+                        Button {
+                            Task { await session.syncRemoteFavorites() }
+                        } label: {
+                            if session.isSyncing {
+                                ProgressView()
+                            } else {
+                                Label("Sincronizar", systemImage: "arrow.triangle.2.circlepath")
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(session.isSyncing)
+                    }
+
+                    Button {
+                        onExploreCatalog()
+                    } label: {
+                        Label("Ir al Catálogo", systemImage: "square.grid.2x2")
+                    }
+                    .buttonStyle(.bordered)
+                }
+                .padding(.horizontal, 40)
+                .focusSection()
 
                 if favorites.items.isEmpty {
-                    VStack(spacing: 16) {
+                    VStack(spacing: 18) {
                         Image(systemName: "heart.slash")
                             .font(.system(size: 60))
                             .foregroundStyle(.secondary)
@@ -26,9 +55,27 @@ struct HLFavoritesView: View {
                         Text("Abre cualquier título y presiona «Me gusta» para añadirlo aquí.")
                             .font(.callout)
                             .foregroundStyle(.secondary)
+
+                        HStack(spacing: 18) {
+                            Button {
+                                onExploreCatalog()
+                            } label: {
+                                Label("Explorar catálogo", systemImage: "square.grid.2x2.fill")
+                            }
+                            .buttonStyle(.borderedProminent)
+
+                            Button {
+                                onGoHome()
+                            } label: {
+                                Label("Volver a Inicio", systemImage: "house.fill")
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                        .padding(.top, 10)
+                        .focusSection()
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.top, 110)
+                    .padding(.top, 90)
                 } else {
                     LazyVGrid(columns: columns, spacing: 44) {
                         ForEach(favorites.items) { fav in
@@ -64,6 +111,7 @@ struct HLFavoritesView: View {
 struct HLHistoryView: View {
     let onOpenSlug: (String) -> Void
     let onPlayEpisode: (String, Int) -> Void
+    let onGoHome: () -> Void
 
     @ObservedObject private var history = HLHistoryStore.shared
     @State private var confirmClear = false
@@ -78,7 +126,7 @@ struct HLHistoryView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
-                HStack {
+                HStack(spacing: 16) {
                     Text("Historial (\(history.entries.count))")
                         .font(.title2.weight(.bold))
 
@@ -91,13 +139,20 @@ struct HLHistoryView: View {
                             Label("Limpiar todo", systemImage: "trash")
                         }
                         .buttonStyle(.bordered)
+                    } else {
+                        Button {
+                            onGoHome()
+                        } label: {
+                            Label("Volver a Inicio", systemImage: "house.fill")
+                        }
+                        .buttonStyle(.bordered)
                     }
                 }
                 .padding(.horizontal, 40)
                 .focusSection()
 
                 if history.entries.isEmpty {
-                    VStack(spacing: 16) {
+                    VStack(spacing: 18) {
                         Image(systemName: "clock.arrow.circlepath")
                             .font(.system(size: 60))
                             .foregroundStyle(.secondary)
@@ -106,9 +161,17 @@ struct HLHistoryView: View {
                         Text("Los episodios que reproduzcas aparecerán aquí para reanudarlos al instante.")
                             .font(.callout)
                             .foregroundStyle(.secondary)
+
+                        Button {
+                            onGoHome()
+                        } label: {
+                            Label("Ir a Inicio", systemImage: "house.fill")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .padding(.top, 10)
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.top, 110)
+                    .padding(.top, 90)
                 } else {
                     LazyVStack(spacing: 18) {
                         ForEach(history.entries) { entry in

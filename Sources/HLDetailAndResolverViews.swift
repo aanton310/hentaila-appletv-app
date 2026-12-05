@@ -32,7 +32,6 @@ struct HLMediaDetailView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                let backdropURL = detail?.backdropURL ?? detail?.posterURL ?? seedCard?.backdropURL ?? seedCard?.posterURL
                 ScrollView {
                     VStack(alignment: .leading, spacing: 36) {
                         headerSection
@@ -41,33 +40,35 @@ struct HLMediaDetailView: View {
                     .padding(.horizontal, 60)
                     .padding(.vertical, 52)
                 }
-                .background {
-                    GeometryReader { geo in
-                        ZStack {
-                            Color.black
-                            if let backdropURL {
-                                AsyncImage(url: backdropURL) { phase in
-                                    if case .success(let img) = phase {
-                                        img.resizable().scaledToFill()
-                                    }
-                                }
-                                .frame(width: geo.size.width, height: geo.size.height)
-                                .clipped()
-                                .opacity(0.28)
-                                .blur(radius: 18)
-                            }
-                            LinearGradient(
-                                colors: [.black.opacity(0.55), .black.opacity(0.88), .black],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        }
-                    }
-                    .ignoresSafeArea()
-                }
+                .scrollClipDisabled()
             }
         }
-        .task {
+        .background {
+            let backdropURL = detail?.backdropURL ?? detail?.posterURL ?? seedCard?.backdropURL ?? seedCard?.posterURL
+            GeometryReader { geo in
+                ZStack {
+                    Color.black
+                    if let backdropURL {
+                        AsyncImage(url: backdropURL) { phase in
+                            if case .success(let img) = phase {
+                                img.resizable().scaledToFill()
+                            }
+                        }
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .clipped()
+                        .opacity(0.28)
+                        .blur(radius: 18)
+                    }
+                    LinearGradient(
+                        colors: [.black.opacity(0.55), .black.opacity(0.88), .black],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                }
+            }
+            .ignoresSafeArea()
+        }
+        .task(id: slug) {
             await loadDetail()
         }
     }
@@ -188,7 +189,37 @@ struct HLMediaDetailView: View {
     @ViewBuilder
     private var episodesSection: some View {
         let episodes = detail?.episodes ?? []
-        if !episodes.isEmpty {
+        if isLoading && detail == nil {
+            HStack(spacing: 16) {
+                ProgressView()
+                Text("Cargando episodios…")
+                    .font(.headline)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.top, 12)
+        } else if let errorMessage, episodes.isEmpty {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("No se pudieron cargar los episodios: \(errorMessage)")
+                    .font(.headline)
+                    .foregroundStyle(.orange)
+                Button("Reintentar carga") {
+                    Task { await loadDetail() }
+                }
+                .buttonStyle(.borderedProminent)
+            }
+            .padding(.top, 12)
+        } else if episodes.isEmpty {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("No hay episodios disponibles todavía para este título.")
+                    .font(.headline)
+                    .foregroundStyle(.secondary)
+                Button("Recargar episodios") {
+                    Task { await loadDetail() }
+                }
+                .buttonStyle(.bordered)
+            }
+            .padding(.top, 12)
+        } else {
             VStack(alignment: .leading, spacing: 18) {
                 Text("Episodios (\(episodes.count))")
                     .font(.title3.weight(.bold))

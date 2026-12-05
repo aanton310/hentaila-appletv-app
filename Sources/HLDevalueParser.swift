@@ -22,7 +22,6 @@ enum HLDevalueParser {
             throw HLDevalueError.invalidEnvelope
         }
 
-        // Locate the last non-null object node whose `type == "data"` and `data` array exists.
         var targetPool: [Any]?
         for node in nodes.reversed() {
             if let dict = node as? [String: Any],
@@ -42,6 +41,25 @@ enum HLDevalueParser {
             throw HLDevalueError.missingPayloadNode
         }
         return rootDict
+    }
+
+    /// Decodes the auth layout node (`nodes[1]`) to extract the logged-in `user` dictionary if present.
+    static func decodeAuthNode(from data: Data) -> [String: Any]? {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let nodes = root["nodes"] as? [Any] else {
+            return nil
+        }
+
+        for node in nodes {
+            if let dict = node as? [String: Any],
+               let type = dict["type"] as? String, type == "data",
+               let pool = dict["data"] as? [Any], !pool.isEmpty,
+               let resolved = resolveValue(pool[0], in: pool, depth: 0) as? [String: Any],
+               resolved.keys.contains("user") {
+                return resolved
+            }
+        }
+        return nil
     }
 
     private static func resolveValue(_ value: Any, in pool: [Any], depth: Int) -> Any {
@@ -80,7 +98,6 @@ enum HLDevalueParser {
     private static func intIndex(_ raw: Any) -> Int? {
         if raw is Bool { return nil }
         if let num = raw as? NSNumber {
-            // Distinguish Bool bridged as NSNumber via CFBooleanGetTypeID
             if CFGetTypeID(num) == CFBooleanGetTypeID() { return nil }
             return num.intValue
         }

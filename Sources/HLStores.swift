@@ -17,8 +17,10 @@ final class HLFavoritesStore: ObservableObject {
     }
 
     func toggle(_ card: HLMediaCard) {
+        let nowFavorite: Bool
         if let index = items.firstIndex(where: { $0.id == card.id }) {
             items.remove(at: index)
+            nowFavorite = false
         } else {
             let entry = HLFavoriteEntry(
                 id: card.id,
@@ -29,7 +31,34 @@ final class HLFavoritesStore: ObservableObject {
                 addedAt: Date()
             )
             items.insert(entry, at: 0)
+            nowFavorite = true
         }
+        save()
+
+        if HLSessionStore.shared.isSignedIn {
+            Task {
+                try? await HLClient.shared.setRemoteFavorite(mediaId: card.id, isFavorite: nowFavorite)
+            }
+        }
+    }
+
+    func mergeRemote(_ remote: [HLMediaCard]) {
+        guard !remote.isEmpty else { return }
+        let existingIDs = Set(items.map(\.id))
+        var merged = items
+        for card in remote where !existingIDs.contains(card.id) {
+            merged.append(
+                HLFavoriteEntry(
+                    id: card.id,
+                    slug: card.slug,
+                    title: card.title,
+                    category: card.category,
+                    posterURLString: card.posterURL?.absoluteString ?? "",
+                    addedAt: Date()
+                )
+            )
+        }
+        items = merged
         save()
     }
 

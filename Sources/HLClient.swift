@@ -5,6 +5,8 @@ enum HLClientError: LocalizedError {
     case networkFailure(String)
     case blockedAdDestination
     case noPlayableStream
+    case captchaRequired
+    case unauthorizedSession
 
     var errorDescription: String? {
         switch self {
@@ -16,6 +18,10 @@ enum HLClientError: LocalizedError {
             return "Se bloqueó una redirección publicitaria."
         case .noPlayableStream:
             return "Ningún servidor devolvió un flujo MP4/HLS compatible con Apple TV."
+        case .captchaRequired:
+            return "hentaila.com exige completar un CAPTCHA web al iniciar sesión con correo/contraseña. Inicia sesión en hentaila.com desde tu iPhone/Mac y pega tu cookie de sesión abajo para vincular tu cuenta."
+        case .unauthorizedSession:
+            return "No se encontró una sesión activa en la cookie proporcionada. Verifica que hayas iniciado sesión en hentaila.com."
         }
     }
 }
@@ -135,63 +141,147 @@ actor HLClient {
     }
 
     func fetchMediaDetail(slug: String) async throws -> HLMediaDetail {
+        let cleanSlug = slug.trimmingCharacters(in: CharacterSet(charactersIn: "/ \n\t"))
+        let safeSlug = cleanSlug.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? cleanSlug
+
+        var parsedDetail: HLMediaDetail?
+        if let url = URL(string: "https://hentaila.com/media/\(safeSlug)/__data.json") {
+            if let data = try? await getData(url: url, referer: "https://hentaila.com/media/\(safeSlug)"),
+               let root = try? HLDevalueParser.decodeLastDataNode(from: data),
+               let mediaDict = root["media"] as? [String: Any],
+               let id = intValue(mediaDict["id"]),
+               let title = stringValue(mediaDict["title"]) {
+                let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+                let resolvedSlug = stringValue(mediaDict["slug"]) ?? cleanSlug
+                let synopsis = stringValue(mediaDict["synopsis"])?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let categoryDict = mediaDict["category"] as? [String: Any]
+                let category = stringValue(categoryDict?["name"]) ?? "OVA"
+                let statusCode = intValue(mediaDict["status"]) ?? 0
+                let startDate = stringValue(mediaDict["startDate"]) ?? ""
+
+                var jpTitle = ""
+                if let aka = mediaDict["aka"] as? [String: Any] {
+                    jpTitle = stringValue(aka["ja-jp"])?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                }
+
+                let genresRaw = (mediaDict["genres"] as? [Any] ?? []).compactMap { $0 as? [String: Any] }
+                let genres = genresRaw.compactMap(parseGenre)
+
+                let episodesRaw = (mediaDict["episodes"] as? [Any] ?? []).compactMap { $0 as? [String: Any] }
+                var episodes: [HLEpisodeEntry] = episodesRaw.compactMap { ep in
+                    guard let epNum = intValue(ep["number"]) else { return nil }
+                    let epId = intValue(ep["id"]) ?? (id * 1000 + epNum)
+                    return HLEpisodeEntry(
+                        id: epId,
+                        number: epNum,
+                        thumbnailURL: HLEndpoints.screenshotURL(mediaId: id, episodeNumber: epNum)
+                    )
+                }
+                .sorted { $0.number < $1.number }
+
+                if episodes.isEmpty {
+                    episodes = (try? await fetchEpisodesFromHTML(slug: resolvedSlug, mediaId: id)) ?? []
+                }
+
+                parsedDetail = HLMediaDetail(
+                    id: id,
+                    slug: resolvedSlug,
+                    title: cleanTitle,
+                    japaneseTitle: jpTitle,
+                    synopsis: synopsis,
+                    category: category,
+                    statusCode: statusCode,
+                    startDate: startDate,
+                    genres: genres,
+                    posterURL: HLEndpoints.coverURL(mediaId: id),
+                    backdropURL: HLEndpoints.backdropURL(mediaId: id),
+                    episodes: episodes
+                )
+            }
+        }
+
+        if let parsedDetail {
+            return parsedDetail
+        }
+
+        // Full HTML fallback if __data.json endpoint returns unexpected formatting
+        return try await fetchMediaDetailFromHTML(slug: cleanSlug)
+    }
+
+    private func fetchEpisodesFromHTML(slug: String, mediaId: Int) async throws -> [HLEpisodeEntry] {
         let safeSlug = slug.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? slug
-        guard let url = URL(string: "https://hentaila.com/media/\(safeSlug)/__data.json") else {
+        guard let url = URL(string: "https://hentaila.com/media/\(safeSlug)") else {
             throw HLClientError.invalidURL
         }
-        let data = try await getData(url: url, referer: "https://hentaila.com/media/\(safeSlug)")
-        let root = try HLDevalueParser.decodeLastDataNode(from: data)
-
-        guard let mediaDict = root["media"] as? [String: Any],
-              let id = intValue(mediaDict["id"]),
-              let title = stringValue(mediaDict["title"]) else {
-            throw HLClientError.networkFailure("No se pudo leer la ficha del anime.")
-        }
-
-        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let resolvedSlug = stringValue(mediaDict["slug"]) ?? slug
-        let synopsis = stringValue(mediaDict["synopsis"])?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let categoryDict = mediaDict["category"] as? [String: Any]
-        let category = stringValue(categoryDict?["name"]) ?? "OVA"
-        let statusCode = intValue(mediaDict["status"]) ?? 0
-        let startDate = stringValue(mediaDict["startDate"]) ?? ""
-
-        var jpTitle = ""
-        if let aka = mediaDict["aka"] as? [String: Any] {
-            jpTitle = stringValue(aka["ja-jp"])?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        }
-
-        let genresRaw = mediaDict["genres"] as? [[String: Any]] ?? []
-        let genres = genresRaw.compactMap(parseGenre)
-
-        let episodesRaw = mediaDict["episodes"] as? [[String: Any]] ?? []
-        let episodes: [HLEpisodeEntry] = episodesRaw.compactMap { ep in
-            guard let epId = intValue(ep["id"]),
-                  let epNum = intValue(ep["number"]) else {
-                return nil
+        let (html, _) = try await getStringWithFinalURL(url: url, referer: "https://hentaila.com/hub")
+        let escapedSlug = NSRegularExpression.escapedPattern(for: slug)
+        let matches = matchAll(in: html, pattern: #"href="/media/\#(escapedSlug)/(\d+)"#)
+        var seen = Set<Int>()
+        var episodes: [HLEpisodeEntry] = []
+        for rawNum in matches {
+            if let num = Int(rawNum), seen.insert(num).inserted {
+                episodes.append(
+                    HLEpisodeEntry(
+                        id: mediaId * 1000 + num,
+                        number: num,
+                        thumbnailURL: mediaId > 0 ? HLEndpoints.screenshotURL(mediaId: mediaId, episodeNumber: num) : nil
+                    )
+                )
             }
-            return HLEpisodeEntry(
-                id: epId,
-                number: epNum,
-                thumbnailURL: HLEndpoints.screenshotURL(mediaId: id, episodeNumber: epNum)
-            )
         }
-        .sorted { $0.number < $1.number }
+        return episodes.sorted { $0.number < $1.number }
+    }
+
+    private func fetchMediaDetailFromHTML(slug: String) async throws -> HLMediaDetail {
+        let safeSlug = slug.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? slug
+        guard let url = URL(string: "https://hentaila.com/media/\(safeSlug)") else {
+            throw HLClientError.invalidURL
+        }
+        let (html, _) = try await getStringWithFinalURL(url: url, referer: "https://hentaila.com/hub")
+        let mediaId = Int(firstCapture(in: html, pattern: #"cdn\.hentaila\.com/(?:covers|backdrops)/(\d+)\.jpg"#) ?? "") ?? 0
+        let rawTitle = firstCapture(in: html, pattern: #"<h1[^>]*>(.*?)</h1>"#) ?? slug
+        let title = stripHTMLTags(rawTitle).trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let escapedSlug = NSRegularExpression.escapedPattern(for: slug)
+        let matches = matchAll(in: html, pattern: #"href="/media/\#(escapedSlug)/(\d+)"#)
+        var seen = Set<Int>()
+        var episodes: [HLEpisodeEntry] = []
+        for rawNum in matches {
+            if let num = Int(rawNum), seen.insert(num).inserted {
+                episodes.append(
+                    HLEpisodeEntry(
+                        id: max(1, mediaId) * 1000 + num,
+                        number: num,
+                        thumbnailURL: mediaId > 0 ? HLEndpoints.screenshotURL(mediaId: mediaId, episodeNumber: num) : nil
+                    )
+                )
+            }
+        }
+        episodes.sort { $0.number < $1.number }
+
+        guard mediaId > 0 || !episodes.isEmpty else {
+            throw HLClientError.networkFailure("No se pudo cargar la ficha ni los episodios desde HentaiLA.")
+        }
 
         return HLMediaDetail(
-            id: id,
-            slug: resolvedSlug,
-            title: cleanTitle,
-            japaneseTitle: jpTitle,
-            synopsis: synopsis,
-            category: category,
-            statusCode: statusCode,
-            startDate: startDate,
-            genres: genres,
-            posterURL: HLEndpoints.coverURL(mediaId: id),
-            backdropURL: HLEndpoints.backdropURL(mediaId: id),
+            id: mediaId,
+            slug: slug,
+            title: title.isEmpty ? slug : title,
+            japaneseTitle: "",
+            synopsis: "",
+            category: "OVA",
+            statusCode: 0,
+            startDate: "",
+            genres: [],
+            posterURL: mediaId > 0 ? HLEndpoints.coverURL(mediaId: mediaId) : nil,
+            backdropURL: mediaId > 0 ? HLEndpoints.backdropURL(mediaId: mediaId) : nil,
             episodes: episodes
         )
+    }
+
+    private func stripHTMLTags(_ input: String) -> String {
+        input.replacingOccurrences(of: #"<[^>]+>"#, with: " ", options: .regularExpression)
+            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
     }
 
     func fetchEpisodeContext(slug: String, episodeNumber: Int) async throws -> HLEpisodeContext {
@@ -481,12 +571,143 @@ actor HLClient {
         request.setValue(browserUA, forHTTPHeaderField: "User-Agent")
         request.setValue(referer, forHTTPHeaderField: "Referer")
         request.setValue("application/json, text/html, */*", forHTTPHeaderField: "Accept")
+        if url.host?.contains("hentaila.com") == true,
+           let cookie = await MainActor.run(body: { HLSessionStore.shared.cookieHeader }),
+           !cookie.isEmpty {
+            request.setValue(cookie, forHTTPHeaderField: "Cookie")
+        }
 
         let (data, response) = try await session.data(for: request)
         if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
             throw HLClientError.networkFailure("Error HTTP \(http.statusCode) al conectar con HentaiLA.")
         }
         return data
+    }
+
+    // MARK: - Account Authentication & Remote Favorites Sync
+
+    func signInWithCredentials(email: String, password: String) async throws -> (cookieHeader: String, profile: HLUserProfile) {
+        guard let url = URL(string: "https://hentaila.com/auth?/login") else {
+            throw HLClientError.invalidURL
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue(browserUA, forHTTPHeaderField: "User-Agent")
+        req.setValue("https://hentaila.com", forHTTPHeaderField: "Origin")
+        req.setValue("https://hentaila.com/hub", forHTTPHeaderField: "Referer")
+        req.setValue("true", forHTTPHeaderField: "x-sveltekit-action")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+
+        var form = URLComponents()
+        form.queryItems = [
+            URLQueryItem(name: "email", value: email.trimmingCharacters(in: .whitespacesAndNewlines)),
+            URLQueryItem(name: "password", value: password)
+        ]
+        req.httpBody = form.percentEncodedQuery?.data(using: .utf8)
+
+        let (data, response) = try await session.data(for: req)
+        let bodyString = String(data: data, encoding: .utf8) ?? ""
+
+        if bodyString.contains("captcha") {
+            throw HLClientError.captchaRequired
+        }
+
+        if let http = response as? HTTPURLResponse {
+            let headerFields = http.allHeaderFields as? [String: String] ?? [:]
+            let cookies = HTTPCookie.cookies(withResponseHeaderFields: headerFields, for: url)
+            if !cookies.isEmpty {
+                let cookieHeader = cookies.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
+                let profile = try await validateSessionCookie(cookieHeader)
+                return (cookieHeader, profile)
+            }
+        }
+
+        if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let type = json["type"] as? String, type == "failure" {
+            throw HLClientError.networkFailure("Credenciales inválidas o verificación requerida en hentaila.com.")
+        }
+
+        throw HLClientError.captchaRequired
+    }
+
+    func validateSessionCookie(_ rawInput: String) async throws -> HLUserProfile {
+        var cleaned = rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        if cleaned.lowercased().hasPrefix("cookie:") {
+            cleaned = String(cleaned.dropFirst("cookie:".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard !cleaned.isEmpty, let url = URL(string: "https://hentaila.com/hub/__data.json") else {
+            throw HLClientError.unauthorizedSession
+        }
+
+        var req = URLRequest(url: url)
+        req.setValue(browserUA, forHTTPHeaderField: "User-Agent")
+        req.setValue("https://hentaila.com/hub", forHTTPHeaderField: "Referer")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue(cleaned, forHTTPHeaderField: "Cookie")
+
+        let (data, response) = try await session.data(for: req)
+        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            throw HLClientError.networkFailure("Error HTTP \(http.statusCode) al validar la sesión.")
+        }
+
+        guard let authNode = HLDevalueParser.decodeAuthNode(from: data),
+              let userDict = authNode["user"] as? [String: Any],
+              let username = stringValue(userDict["username"]), !username.isEmpty else {
+            throw HLClientError.unauthorizedSession
+        }
+
+        let email = stringValue(userDict["email"]) ?? ""
+        let avatar = stringValue(userDict["avatar"]) ?? ""
+        return HLUserProfile(username: username, email: email, avatarURLString: avatar)
+    }
+
+    func fetchRemoteFavorites() async throws -> [HLMediaCard] {
+        guard let url = URL(string: "https://hentaila.com/cuenta/listas/__data.json") else {
+            throw HLClientError.invalidURL
+        }
+        let data = try await getData(url: url, referer: "https://hentaila.com/cuenta/listas")
+        let root = try HLDevalueParser.decodeLastDataNode(from: data)
+
+        var entries: [[String: Any]] = []
+        for (_, val) in root {
+            if let arr = val as? [Any] {
+                let dicts = arr.compactMap { $0 as? [String: Any] }
+                if !dicts.isEmpty {
+                    entries.append(contentsOf: dicts)
+                }
+            }
+        }
+
+        var results: [HLMediaCard] = []
+        for entry in entries {
+            let isFav = (entry["favorite"] as? Bool) ?? false
+            guard isFav, let mediaDict = entry["media"] as? [String: Any],
+                  let card = parseCard(mediaDict) else {
+                continue
+            }
+            results.append(card)
+        }
+        return results
+    }
+
+    func setRemoteFavorite(mediaId: Int, isFavorite: Bool) async throws {
+        guard let url = URL(string: "https://hentaila.com/api/user/library/favorite"),
+              let cookie = await MainActor.run(body: { HLSessionStore.shared.cookieHeader }),
+              !cookie.isEmpty else {
+            return
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue(browserUA, forHTTPHeaderField: "User-Agent")
+        req.setValue("https://hentaila.com", forHTTPHeaderField: "Origin")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(cookie, forHTTPHeaderField: "Cookie")
+        req.httpBody = try JSONSerialization.data(withJSONObject: [
+            "mediaId": mediaId,
+            "favorite": isFavorite
+        ])
+        _ = try await session.data(for: req)
     }
 
     private func getStringWithFinalURL(url: URL, referer: String) async throws -> (String, URL) {
