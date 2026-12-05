@@ -1,0 +1,69 @@
+name: Build HentaiLA tvOS Unsigned IPA
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-26-intel
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Select latest Xcode
+        run: |
+          XCODE_APP=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -n "$XCODE_APP" ]; then
+            sudo xcode-select -s "$XCODE_APP"
+          fi
+          xcodebuild -version
+          xcodebuild -showsdks | grep -i tvos
+
+      - name: Install XcodeGen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+          fi
+
+      - name: Generate Xcode Project
+        run: xcodegen generate
+
+      - name: Build Unsigned tvOS App
+        run: |
+          xcodebuild \
+            -project HentaiLATV.xcodeproj \
+            -scheme HentaiLATV \
+            -configuration Release \
+            -sdk appletvos \
+            -destination 'generic/platform=tvOS' \
+            -derivedDataPath build \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Verify App Bundle
+        run: |
+          ls -la build/Build/Products/Release-appletvos/HentaiLATV.app
+          plutil -p build/Build/Products/Release-appletvos/HentaiLATV.app/Info.plist
+
+      - name: Package tvOS IPA
+        run: |
+          rm -rf Payload HentaiLATV-unsigned.ipa
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-appletvos/HentaiLATV.app Payload/
+          zip -r HentaiLATV-unsigned.ipa Payload
+
+      - name: Upload IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: HentaiLATV-unsigned-ipa
+          path: HentaiLATV-unsigned.ipa
+          if-no-files-found: error
