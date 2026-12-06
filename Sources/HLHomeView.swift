@@ -63,7 +63,7 @@ struct HLHomeView: View {
                     Text("Conectado a hentaila.com · Streaming directo sin anuncios")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .padding(.horizontal, 40)
+                        .padding(.horizontal, 60)
                 }
             }
             .padding(.top, 56)
@@ -81,7 +81,7 @@ struct HLHomeView: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Destacados")
                 .font(.title3.weight(.bold))
-                .padding(.horizontal, 40)
+                .padding(.horizontal, 60)
 
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 30) {
@@ -94,7 +94,7 @@ struct HLHomeView: View {
                         .buttonStyle(.card)
                     }
                 }
-                .padding(.horizontal, 40)
+                .padding(.horizontal, 60)
                 .padding(.vertical, 22)
             }
             .scrollClipDisabled()
@@ -106,7 +106,7 @@ struct HLHomeView: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Continuar viendo")
                 .font(.title3.weight(.bold))
-                .padding(.horizontal, 40)
+                .padding(.horizontal, 60)
 
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 28) {
@@ -128,7 +128,7 @@ struct HLHomeView: View {
                         .buttonStyle(.card)
                     }
                 }
-                .padding(.horizontal, 40)
+                .padding(.horizontal, 60)
                 .padding(.vertical, 22)
             }
             .scrollClipDisabled()
@@ -140,7 +140,7 @@ struct HLHomeView: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Últimos episodios")
                 .font(.title3.weight(.bold))
-                .padding(.horizontal, 40)
+                .padding(.horizontal, 60)
 
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 28) {
@@ -156,7 +156,7 @@ struct HLHomeView: View {
                         .buttonStyle(.card)
                     }
                 }
-                .padding(.horizontal, 40)
+                .padding(.horizontal, 60)
                 .padding(.vertical, 22)
             }
             .scrollClipDisabled()
@@ -168,7 +168,7 @@ struct HLHomeView: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Agregados recientemente")
                 .font(.title3.weight(.bold))
-                .padding(.horizontal, 40)
+                .padding(.horizontal, 60)
 
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 28) {
@@ -181,7 +181,7 @@ struct HLHomeView: View {
                         .buttonStyle(.card)
                     }
                 }
-                .padding(.horizontal, 40)
+                .padding(.horizontal, 60)
                 .padding(.vertical, 22)
             }
             .scrollClipDisabled()

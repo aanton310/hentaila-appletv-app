@@ -18,14 +18,14 @@ struct HLAccountView: View {
                         .font(.title2.weight(.bold))
                     Spacer()
                 }
-                .padding(.horizontal, 40)
+                .padding(.horizontal, 60)
 
                 if let profile = session.profile {
                     signedInCard(profile)
-                        .padding(.horizontal, 40)
+                        .padding(.horizontal, 60)
                 } else {
                     signInCards
-                        .padding(.horizontal, 40)
+                        .padding(.horizontal, 60)
                 }
             }
             .padding(.top, 56)

@@ -42,7 +42,7 @@ struct HLFavoritesView: View {
                     }
                     .buttonStyle(.bordered)
                 }
-                .padding(.horizontal, 40)
+                .padding(.horizontal, 60)
                 .focusSection()
 
                 if favorites.items.isEmpty {
@@ -98,7 +98,7 @@ struct HLFavoritesView: View {
                             .buttonStyle(.card)
                         }
                     }
-                    .padding(.horizontal, 40)
+                    .padding(.horizontal, 60)
                 }
             }
             .padding(.top, 56)
@@ -148,7 +148,7 @@ struct HLHistoryView: View {
                         .buttonStyle(.bordered)
                     }
                 }
-                .padding(.horizontal, 40)
+                .padding(.horizontal, 60)
                 .focusSection()
 
                 if history.entries.isEmpty {
@@ -178,7 +178,7 @@ struct HLHistoryView: View {
                             historyRow(entry)
                         }
                     }
-                    .padding(.horizontal, 40)
+                    .padding(.horizontal, 60)
                 }
             }
             .padding(.top, 56)

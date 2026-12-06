@@ -18,10 +18,11 @@ final class HLFavoritesStore: ObservableObject {
 
     func toggle(_ card: HLMediaCard) {
         let nowFavorite: Bool
-        if let index = items.firstIndex(where: { $0.id == card.id }) {
-            items.remove(at: index)
+        if items.contains(where: { $0.id == card.id }) {
+            items.removeAll { $0.id == card.id }
             nowFavorite = false
         } else {
+            items.removeAll { $0.id == card.id }
             let entry = HLFavoriteEntry(
                 id: card.id,
                 slug: card.slug,
@@ -44,9 +45,14 @@ final class HLFavoritesStore: ObservableObject {
 
     func mergeRemote(_ remote: [HLMediaCard]) {
         guard !remote.isEmpty else { return }
-        let existingIDs = Set(items.map(\.id))
-        var merged = items
-        for card in remote where !existingIDs.contains(card.id) {
+        var seenIDs = Set<Int>()
+        var merged: [HLFavoriteEntry] = []
+        merged.reserveCapacity(items.count + remote.count)
+
+        for entry in items where seenIDs.insert(entry.id).inserted {
+            merged.append(entry)
+        }
+        for card in remote where seenIDs.insert(card.id).inserted {
             merged.append(
                 HLFavoriteEntry(
                     id: card.id,
@@ -68,7 +74,12 @@ final class HLFavoritesStore: ObservableObject {
             items = []
             return
         }
-        items = decoded
+        var seen = Set<Int>()
+        let deduplicated = decoded.filter { seen.insert($0.id).inserted }
+        items = deduplicated
+        if deduplicated.count != decoded.count {
+            save()
+        }
     }
 
     private func save() {
@@ -127,7 +138,14 @@ final class HLHistoryStore: ObservableObject {
             entries = []
             return
         }
-        entries = decoded
+        var seen = Set<String>()
+        let deduplicated = decoded
+            .sorted { $0.watchedAt > $1.watchedAt }
+            .filter { seen.insert($0.id).inserted }
+        entries = Array(deduplicated.prefix(maxEntries))
+        if entries.count != decoded.count {
+            save()
+        }
     }
 
     private func save() {

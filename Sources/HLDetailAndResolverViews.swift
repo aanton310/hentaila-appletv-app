@@ -180,6 +180,7 @@ struct HLMediaDetailView: View {
                     }
                 }
                 .padding(.top, 8)
+                .focusSection()
             }
 
             Spacer(minLength: 0)
@@ -296,6 +297,10 @@ struct HLMediaDetailView: View {
     }
 
     private func loadDetail() async {
+        if detail?.slug != slug {
+            detail = nil
+            firstEpisodeContext = nil
+        }
         isLoading = true
         errorMessage = nil
         do {
@@ -407,7 +412,6 @@ struct HLSourcePickerSheet: View {
                 thumbnailURL: context.thumbnailURL
             )
             resolvingSourceID = nil
-            dismiss()
             onPlayStream(stream)
         } catch {
             resolvingSourceID = nil

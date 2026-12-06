@@ -49,7 +49,7 @@ final class HLSessionStore: ObservableObject {
     }
 
     func syncRemoteFavorites() async {
-        guard isSignedIn else { return }
+        guard isSignedIn, !isSyncing else { return }
         isSyncing = true
         defer { isSyncing = false }
         if let remoteFavorites = try? await HLClient.shared.fetchRemoteFavorites() {

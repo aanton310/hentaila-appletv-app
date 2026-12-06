@@ -29,6 +29,7 @@ struct HLRootTabContainer: View {
     @State private var selectedTab: HLTab = .home
     @State private var navigationPath: [HLNavTarget] = []
     @State private var sheetTarget: HLSheetTarget?
+    @State private var pendingStreamAfterSheet: HLPlayableStream?
     @State private var activeStream: HLPlayableStream?
     @State private var isResolvingStream = false
     @State private var playbackError: String?
@@ -106,11 +107,17 @@ struct HLRootTabContainer: View {
                 HLBusyOverlay(message: "Conectando reproducción sin anuncios…")
             }
         }
-        .sheet(item: $sheetTarget) { target in
+        .sheet(item: $sheetTarget, onDismiss: {
+            if let stream = pendingStreamAfterSheet {
+                pendingStreamAfterSheet = nil
+                activeStream = stream
+            }
+        }) { target in
             HLSourcePickerSheet(
                 context: target.context,
                 onPlayStream: { stream in
-                    activeStream = stream
+                    pendingStreamAfterSheet = stream
+                    sheetTarget = nil
                 }
             )
         }

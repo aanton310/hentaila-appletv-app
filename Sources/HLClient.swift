@@ -80,7 +80,7 @@ actor HLClient {
         page: Int,
         search: String? = nil,
         genreSlug: String? = nil,
-        status: Int? = nil,
+        status: String? = nil,
         order: String? = nil,
         uncensoredOnly: Bool = false
     ) async throws -> HLCatalogPage {
@@ -94,8 +94,8 @@ actor HLClient {
         if let genreSlug = genreSlug?.trimmingCharacters(in: .whitespacesAndNewlines), !genreSlug.isEmpty {
             queryItems.append(URLQueryItem(name: "genre", value: genreSlug))
         }
-        if let status {
-            queryItems.append(URLQueryItem(name: "status", value: String(status)))
+        if let status = status?.trimmingCharacters(in: .whitespacesAndNewlines), !status.isEmpty {
+            queryItems.append(URLQueryItem(name: "status", value: status))
         }
         if let order, !order.isEmpty, order != "default" {
             queryItems.append(URLQueryItem(name: "order", value: order))
@@ -138,6 +138,131 @@ actor HLClient {
             totalPages: totalPages,
             totalRecords: totalRecords
         )
+    }
+
+    func searchCatalog(
+        query: String,
+        page: Int = 1,
+        genreSlug: String? = nil,
+        status: String? = nil,
+        order: String? = nil,
+        uncensoredOnly: Bool = false
+    ) async throws -> HLCatalogPage {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let primary = try await fetchCatalog(
+            page: page,
+            search: trimmed,
+            genreSlug: genreSlug,
+            status: status,
+            order: order,
+            uncensoredOnly: uncensoredOnly
+        )
+        if !primary.items.isEmpty || page > 1 {
+            return primary
+        }
+
+        // Normalize punctuation/diacritics and retry if the server returned no match for exact input.
+        let normalized = normalizeSearchText(trimmed)
+        if !normalized.isEmpty, normalized.caseInsensitiveCompare(trimmed) != .orderedSame {
+            let retried = try await fetchCatalog(
+                page: 1,
+                search: normalized,
+                genreSlug: genreSlug,
+                status: status,
+                order: order,
+                uncensoredOnly: uncensoredOnly
+            )
+            if !retried.items.isEmpty {
+                return retried
+            }
+        }
+
+        // If multi-word query still misses, try the longest significant token and filter locally.
+        let tokens = normalized.split(separator: " ").map(String.init).filter { $0.count >= 3 }
+        if let longestToken = tokens.max(by: { $0.count < $1.count }),
+           longestToken.caseInsensitiveCompare(normalized) != .orderedSame {
+            let tokenPage = try await fetchCatalog(
+                page: 1,
+                search: longestToken,
+                genreSlug: genreSlug,
+                status: status,
+                order: order,
+                uncensoredOnly: uncensoredOnly
+            )
+            let filtered = tokenPage.items.filter { matchesQuery($0.title, query: trimmed) || matchesQuery($0.slug, query: trimmed) }
+            if !filtered.isEmpty {
+                return HLCatalogPage(
+                    items: filtered,
+                    genres: tokenPage.genres.isEmpty ? primary.genres : tokenPage.genres,
+                    currentPage: 1,
+                    totalPages: 1,
+                    totalRecords: filtered.count
+                )
+            }
+        }
+
+        // Final fallback: match against Home feed so titles visible on Home are always findable.
+        if genreSlug == nil, status == nil, !uncensoredOnly,
+           let home = try? await fetchHome() {
+            var seen = Set<Int>()
+            var candidates: [HLMediaCard] = []
+            for card in home.featured + home.latestMedia where seen.insert(card.id).inserted {
+                candidates.append(card)
+            }
+            for ep in home.latestEpisodes where seen.insert(ep.mediaId).inserted {
+                candidates.append(
+                    HLMediaCard(
+                        id: ep.mediaId,
+                        slug: ep.slug,
+                        title: ep.seriesTitle,
+                        synopsis: "",
+                        category: "OVA",
+                        statusCode: 0,
+                        startDate: "",
+                        posterURL: ep.posterURL,
+                        backdropURL: HLEndpoints.backdropURL(mediaId: ep.mediaId)
+                    )
+                )
+            }
+            let matched = candidates.filter { matchesQuery($0.title, query: trimmed) || matchesQuery($0.slug, query: trimmed) }
+            if !matched.isEmpty {
+                return HLCatalogPage(
+                    items: matched,
+                    genres: primary.genres,
+                    currentPage: 1,
+                    totalPages: 1,
+                    totalRecords: matched.count
+                )
+            }
+        }
+
+        return primary
+    }
+
+    private func normalizeSearchText(_ input: String) -> String {
+        let folded = input
+            .replacingOccurrences(of: "’", with: "'")
+            .replacingOccurrences(of: "‘", with: "'")
+            .replacingOccurrences(of: "“", with: "\"")
+            .replacingOccurrences(of: "”", with: "\"")
+            .folding(options: [.diacriticInsensitive], locale: .current)
+        let stripped = folded.replacingOccurrences(
+            of: #"[^\p{L}\p{N}\s]"#,
+            with: " ",
+            options: .regularExpression
+        )
+        return stripped
+            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func matchesQuery(_ text: String, query: String) -> Bool {
+        let normText = normalizeSearchText(text).lowercased()
+        let normQuery = normalizeSearchText(query).lowercased()
+        guard !normQuery.isEmpty else { return false }
+        if normText.contains(normQuery) { return true }
+        let words = normQuery.split(separator: " ").map(String.init)
+        return !words.isEmpty && words.allSatisfy { normText.contains($0) }
     }
 
     func fetchMediaDetail(slug: String) async throws -> HLMediaDetail {
@@ -679,11 +804,13 @@ actor HLClient {
             }
         }
 
+        var seenIDs = Set<Int>()
         var results: [HLMediaCard] = []
         for entry in entries {
             let isFav = (entry["favorite"] as? Bool) ?? false
             guard isFav, let mediaDict = entry["media"] as? [String: Any],
-                  let card = parseCard(mediaDict) else {
+                  let card = parseCard(mediaDict),
+                  seenIDs.insert(card.id).inserted else {
                 continue
             }
             results.append(card)
