@@ -15,6 +15,8 @@ final class HLSessionStore: ObservableObject {
 
     @Published private(set) var profile: HLUserProfile?
     @Published private(set) var isSyncing = false
+    @Published private(set) var lastSyncError: String?
+    @Published private(set) var lastSyncedAt: Date?
 
     private let cookieKey = "hentaila_session_cookie_v1"
     private let profileKey = "hentaila_user_profile_v1"
@@ -29,7 +31,9 @@ final class HLSessionStore: ObservableObject {
 
     private init() {
         if let data = UserDefaults.standard.data(forKey: profileKey),
-           let decoded = try? JSONDecoder().decode(HLUserProfile.self, from: data) {
+           let decoded = try? JSONDecoder().decode(HLUserProfile.self, from: data),
+           let cookie = UserDefaults.standard.string(forKey: cookieKey),
+           !cookie.isEmpty {
             self.profile = decoded
         }
     }
@@ -40,20 +44,53 @@ final class HLSessionStore: ObservableObject {
             UserDefaults.standard.set(encoded, forKey: profileKey)
         }
         self.profile = profile
+        self.lastSyncError = nil
     }
 
     func signOut() {
+        let existingCookie = cookieHeader
         UserDefaults.standard.removeObject(forKey: cookieKey)
         UserDefaults.standard.removeObject(forKey: profileKey)
         self.profile = nil
+        self.lastSyncError = nil
+        self.lastSyncedAt = nil
+        if let existingCookie, !existingCookie.isEmpty {
+            Task {
+                await HLClient.shared.signOutRemote(cookie: existingCookie)
+            }
+        }
     }
 
-    func syncRemoteFavorites() async {
-        guard isSignedIn, !isSyncing else { return }
+    func refreshSessionAndSync() async {
+        guard let existingCookie = cookieHeader, !existingCookie.isEmpty else { return }
+        do {
+            let validated = try await HLClient.shared.validateSessionCookie(existingCookie)
+            setAuthenticatedSession(cookieHeader: validated.cookieHeader, profile: validated.profile)
+            _ = await syncRemoteFavorites()
+        } catch HLClientError.unauthorizedSession {
+            UserDefaults.standard.removeObject(forKey: cookieKey)
+            UserDefaults.standard.removeObject(forKey: profileKey)
+            self.profile = nil
+            self.lastSyncError = "Tu sesión en hentaila.com expiró. Vuelve a iniciar sesión."
+        } catch {
+            // Keep cached profile on transient network failures.
+        }
+    }
+
+    @discardableResult
+    func syncRemoteFavorites() async -> Int {
+        guard isSignedIn, !isSyncing else { return 0 }
         isSyncing = true
+        lastSyncError = nil
         defer { isSyncing = false }
-        if let remoteFavorites = try? await HLClient.shared.fetchRemoteFavorites() {
+        do {
+            let remoteFavorites = try await HLClient.shared.fetchRemoteFavorites()
             HLFavoritesStore.shared.mergeRemote(remoteFavorites)
+            lastSyncedAt = Date()
+            return remoteFavorites.count
+        } catch {
+            lastSyncError = error.localizedDescription
+            return 0
         }
     }
 }

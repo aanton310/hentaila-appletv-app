@@ -59,7 +59,8 @@ struct HLRootTabContainer: View {
                 HLFavoritesView(
                     onOpenMedia: openMediaCard,
                     onExploreCatalog: { selectedTab = .catalog },
-                    onGoHome: { selectedTab = .home }
+                    onGoHome: { selectedTab = .home },
+                    onGoAccount: { selectedTab = .account }
                 )
                 .tag(HLTab.favorites)
                 .tabItem {
@@ -89,10 +90,12 @@ struct HLRootTabContainer: View {
                 HLAccountView()
                     .tag(HLTab.account)
                     .tabItem {
-                        Label("Cuenta", systemImage: session.isSignedIn ? "person.crop.circle.fill" : "person.crop.circle")
+                        Label(
+                            session.profile?.username ?? "Iniciar sesión",
+                            systemImage: session.isSignedIn ? "person.crop.circle.fill" : "person.crop.circle.badge.plus"
+                        )
                     }
             }
-            .tabViewStyle(.sidebarAdaptable)
             .navigationDestination(for: HLNavTarget.self) { target in
                 HLMediaDetailView(
                     slug: target.slug,
@@ -133,9 +136,7 @@ struct HLRootTabContainer: View {
             Text(playbackError ?? "")
         }
         .task {
-            if session.isSignedIn {
-                await session.syncRemoteFavorites()
-            }
+            await session.refreshSessionAndSync()
         }
     }
 

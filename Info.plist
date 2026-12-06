@@ -28,6 +28,8 @@
 	<array>
 		<string>arm64</string>
 	</array>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Permite conectar tu iPhone o computadora por Wi-Fi para vincular tu sesión de HentaiLA mediante código QR.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>

@@ -4,6 +4,7 @@ struct HLFavoritesView: View {
     let onOpenMedia: (HLMediaCard) -> Void
     let onExploreCatalog: () -> Void
     let onGoHome: () -> Void
+    let onGoAccount: () -> Void
 
     @ObservedObject private var favorites = HLFavoritesStore.shared
     @ObservedObject private var session = HLSessionStore.shared
@@ -19,14 +20,21 @@ struct HLFavoritesView: View {
             ScrollView {
             VStack(alignment: .leading, spacing: 28) {
                 HStack(spacing: 16) {
-                    Text("Favoritos (\(favorites.items.count))")
-                        .font(.title2.weight(.bold))
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Favoritos (\(favorites.items.count))")
+                            .font(.title2.weight(.bold))
+                        if let profile = session.profile {
+                            Text("Sincronizado con @\(profile.username)")
+                                .font(.caption)
+                                .foregroundStyle(.green)
+                        }
+                    }
 
                     Spacer()
 
                     if session.isSignedIn {
                         Button {
-                            Task { await session.syncRemoteFavorites() }
+                            Task { _ = await session.syncRemoteFavorites() }
                         } label: {
                             if session.isSyncing {
                                 ProgressView()
@@ -36,6 +44,13 @@ struct HLFavoritesView: View {
                         }
                         .buttonStyle(.bordered)
                         .disabled(session.isSyncing)
+                    } else {
+                        Button {
+                            onGoAccount()
+                        } label: {
+                            Label("Iniciar sesión", systemImage: "person.crop.circle.badge.plus")
+                        }
+                        .buttonStyle(.borderedProminent)
                     }
 
                     Button {
@@ -55,11 +70,22 @@ struct HLFavoritesView: View {
                             .foregroundStyle(.secondary)
                         Text("Aún no tienes favoritos guardados")
                             .font(.title3.weight(.semibold))
-                        Text("Abre cualquier título y presiona «Me gusta» para añadirlo aquí.")
+                        Text("Abre cualquier título y presiona «Me gusta» para añadirlo aquí, o inicia sesión para traer tus listas de hentaila.com.")
                             .font(.callout)
                             .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: 680)
 
                         HStack(spacing: 18) {
+                            if !session.isSignedIn {
+                                Button {
+                                    onGoAccount()
+                                } label: {
+                                    Label("Iniciar sesión", systemImage: "person.crop.circle.badge.plus")
+                                }
+                                .buttonStyle(.borderedProminent)
+                            }
+
                             Button {
                                 onExploreCatalog()
                             } label: {

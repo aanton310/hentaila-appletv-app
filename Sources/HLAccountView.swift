@@ -37,8 +37,25 @@ struct HLAccountView: View {
             }
             .scrollClipDisabled()
         }
+        .onAppear {
+            startBridgeIfNeeded()
+        }
+        .onChange(of: session.isSignedIn) { _, signedIn in
+            if signedIn {
+                lanBridge.stop()
+            } else {
+                startBridgeIfNeeded()
+            }
+        }
         .onDisappear {
             lanBridge.stop()
+        }
+    }
+
+    private func startBridgeIfNeeded() {
+        guard !session.isSignedIn else { return }
+        lanBridge.start { receivedCookie in
+            await signInCookieFromBridge(receivedCookie)
         }
     }
 
@@ -83,11 +100,22 @@ struct HLAccountView: View {
                     .foregroundStyle(.green)
             }
 
+            if let activeError = errorMessage ?? session.lastSyncError {
+                Text(activeError)
+                    .font(.callout)
+                    .foregroundStyle(.orange)
+            }
+
             HStack(spacing: 18) {
                 Button {
                     Task {
-                        await session.syncRemoteFavorites()
-                        statusMessage = "Favoritos sincronizados (\(HLFavoritesStore.shared.items.count) en total)."
+                        errorMessage = nil
+                        let syncedCount = await session.syncRemoteFavorites()
+                        if let syncErr = session.lastSyncError {
+                            errorMessage = syncErr
+                        } else {
+                            statusMessage = "Favoritos sincronizados (\(syncedCount) remotos · \(HLFavoritesStore.shared.items.count) en total)."
+                        }
                     }
                 } label: {
                     if session.isSyncing {
@@ -97,6 +125,20 @@ struct HLAccountView: View {
                     }
                 }
                 .buttonStyle(.borderedProminent)
+                .disabled(session.isSyncing)
+
+                Button {
+                    Task {
+                        errorMessage = nil
+                        await session.refreshSessionAndSync()
+                        if session.isSignedIn {
+                            statusMessage = "Sesión verificada correctamente en hentaila.com."
+                        }
+                    }
+                } label: {
+                    Label("Verificar sesión", systemImage: "checkmark.shield")
+                }
+                .buttonStyle(.bordered)
                 .disabled(session.isSyncing)
 
                 Button(role: .destructive) {
@@ -116,8 +158,8 @@ struct HLAccountView: View {
 
     private var signInCards: some View {
         VStack(alignment: .leading, spacing: 28) {
-            if let errorMessage {
-                Text(errorMessage)
+            if let activeError = errorMessage ?? session.lastSyncError {
+                Text(activeError)
                     .font(.callout.weight(.medium))
                     .foregroundStyle(.orange)
                     .padding(18)
@@ -135,10 +177,10 @@ struct HLAccountView: View {
             }
 
             VStack(alignment: .leading, spacing: 18) {
-                Label("Método recomendado: Vincular desde tu iPhone / PC", systemImage: "qrcode")
+                Label("Método recomendado: Vincular con QR desde iPhone / PC", systemImage: "qrcode")
                     .font(.headline)
 
-                Text("hentaila.com bloquea el login directo en Apple TV con un CAPTCHA web. Escanea este QR con tu teléfono (en la misma red Wi-Fi) para enviar tu cookie de sesión de hentaila.com sin escribir con el control remoto.")
+                Text("hentaila.com protege el login directo con Cloudflare Turnstile. Escanea este QR con tu teléfono (misma red Wi-Fi) para iniciar sesión en hentaila.com y enviar tu cookie al Apple TV sin usar el control remoto.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
 
@@ -156,22 +198,12 @@ struct HLAccountView: View {
 
                     VStack(alignment: .leading, spacing: 14) {
                         if let urlStr = lanBridge.bridgeURLString {
-                            Text("Abre en tu navegador:")
+                            Text("Abre este enlace en tu teléfono o PC:")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                             Text(urlStr)
                                 .font(.title3.weight(.bold))
                                 .foregroundStyle(Color.accentColor)
-                        } else {
-                            Button {
-                                lanBridge.start { receivedCookie in
-                                    cookieInput = receivedCookie
-                                    Task { await signInCookie() }
-                                }
-                            } label: {
-                                Label("Generar QR / Enlace local", systemImage: "qrcode.viewfinder")
-                            }
-                            .buttonStyle(.borderedProminent)
                         }
 
                         if let bridgeStatus = lanBridge.lastStatus {
@@ -180,20 +212,29 @@ struct HLAccountView: View {
                                 .foregroundStyle(.orange)
                         }
 
-                        TextField("O pega tu cookie aquí (ej. auth_session=…)", text: $cookieInput)
+                        TextField("O pega tu cookie aquí (auth_session=… o JSON)", text: $cookieInput)
                             .autocorrectionDisabled(true)
 
-                        Button {
-                            Task { await signInCookie() }
-                        } label: {
-                            if isSubmitting {
-                                ProgressView()
-                            } else {
-                                Label("Vincular cookie de sesión", systemImage: "link.circle.fill")
+                        HStack(spacing: 14) {
+                            Button {
+                                Task { await signInCookie() }
+                            } label: {
+                                if isSubmitting {
+                                    ProgressView()
+                                } else {
+                                    Label("Vincular cookie de sesión", systemImage: "link.circle.fill")
+                                }
                             }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(isSubmitting || cookieInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                            Button {
+                                startBridgeIfNeeded()
+                            } label: {
+                                Label(lanBridge.isRunning ? "Regenerar QR" : "Iniciar QR local", systemImage: "qrcode.viewfinder")
+                            }
+                            .buttonStyle(.bordered)
                         }
-                        .buttonStyle(.bordered)
-                        .disabled(isSubmitting || cookieInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                 }
             }
@@ -205,7 +246,7 @@ struct HLAccountView: View {
                 Text("Conectar con correo y contraseña")
                     .font(.headline)
 
-                Text("Nota: Si hentaila.com solicita verificación CAPTCHA en tu red, usa el método de QR / Cookie de arriba. Tus Favoritos e Historial locales funcionan sin iniciar sesión.")
+                Text("Nota: Si hentaila.com solicita verificación Turnstile/CAPTCHA en tu red, usa el código QR de arriba. Tus Favoritos e Historial locales también funcionan sin cuenta.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
@@ -266,5 +307,24 @@ struct HLAccountView: View {
             errorMessage = error.localizedDescription
         }
         isSubmitting = false
+    }
+
+    private func signInCookieFromBridge(_ rawCookie: String) async -> Result<HLUserProfile, Error> {
+        isSubmitting = true
+        errorMessage = nil
+        statusMessage = nil
+        defer { isSubmitting = false }
+        do {
+            let result = try await HLClient.shared.validateSessionCookie(rawCookie)
+            session.setAuthenticatedSession(cookieHeader: result.cookieHeader, profile: result.profile)
+            await session.syncRemoteFavorites()
+            cookieInput = ""
+            lanBridge.stop()
+            statusMessage = "Sesión vinculada desde QR como \(result.profile.username)."
+            return .success(result.profile)
+        } catch {
+            errorMessage = error.localizedDescription
+            return .failure(error)
+        }
     }
 }

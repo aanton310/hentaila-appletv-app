@@ -19,9 +19,9 @@ enum HLClientError: LocalizedError {
         case .noPlayableStream:
             return "Ningún servidor devolvió un flujo MP4/HLS compatible con Apple TV."
         case .captchaRequired:
-            return "hentaila.com exige completar un CAPTCHA web al iniciar sesión con correo/contraseña. Inicia sesión en hentaila.com desde tu iPhone/Mac y pega tu cookie de sesión abajo para vincular tu cuenta."
+            return "hentaila.com protege el acceso directo con Cloudflare Turnstile. Escanea el QR con tu teléfono/PC (o pega tu cookie de sesión) para vincular tu cuenta al instante."
         case .unauthorizedSession:
-            return "No se encontró una sesión activa en la cookie proporcionada. Verifica que hayas iniciado sesión en hentaila.com."
+            return "No se encontró una sesión activa en la cookie proporcionada. Verifica que hayas iniciado sesión en hentaila.com y copia la cookie completa."
         }
     }
 }
@@ -800,6 +800,10 @@ actor HLClient {
     // MARK: - Account Authentication & Remote Favorites Sync
 
     func signInWithCredentials(email: String, password: String) async throws -> (cookieHeader: String, profile: HLUserProfile) {
+        let trimmedEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedEmail.isEmpty, !password.isEmpty else {
+            throw HLClientError.networkFailure("Ingresa tu correo y contraseña de HentaiLA.")
+        }
         guard let url = URL(string: "https://hentaila.com/auth?/login") else {
             throw HLClientError.invalidURL
         }
@@ -814,17 +818,13 @@ actor HLClient {
 
         var form = URLComponents()
         form.queryItems = [
-            URLQueryItem(name: "email", value: email.trimmingCharacters(in: .whitespacesAndNewlines)),
+            URLQueryItem(name: "email", value: trimmedEmail),
             URLQueryItem(name: "password", value: password)
         ]
         req.httpBody = form.percentEncodedQuery?.data(using: .utf8)
 
         let (data, response) = try await session.data(for: req)
         let bodyString = String(data: data, encoding: .utf8) ?? ""
-
-        if bodyString.contains("captcha") {
-            throw HLClientError.captchaRequired
-        }
 
         if let http = response as? HTTPURLResponse {
             let headerFields = http.allHeaderFields as? [String: String] ?? [:]
@@ -836,34 +836,50 @@ actor HLClient {
             }
         }
 
+        let lowerBody = bodyString.lowercased()
+        if lowerBody.contains("captcha") || lowerBody.contains("turnstile") || lowerBody.contains("campo requerido") {
+            throw HLClientError.captchaRequired
+        }
+
         if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let type = json["type"] as? String, type == "failure" {
-            throw HLClientError.networkFailure("Credenciales inválidas o verificación requerida en hentaila.com.")
+           let type = json["type"] as? String {
+            if type == "failure" {
+                let rawData = (json["data"] as? String ?? "").lowercased()
+                if rawData.contains("captcha") || rawData.contains("turnstile") || rawData.contains("campo requerido") {
+                    throw HLClientError.captchaRequired
+                }
+                throw HLClientError.networkFailure("Credenciales inválidas o verificación requerida en hentaila.com.")
+            }
+            if type == "error",
+               let errDict = json["error"] as? [String: Any],
+               let message = errDict["message"] as? String, !message.isEmpty {
+                throw HLClientError.networkFailure(message)
+            }
         }
 
         throw HLClientError.captchaRequired
     }
 
-    func validateSessionCookie(_ rawInput: String) async throws -> (cookieHeader: String, profile: HLUserProfile) {
-        var cleaned = rawInput
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
-        if cleaned.lowercased().hasPrefix("cookie:") {
-            cleaned = String(cleaned.dropFirst("cookie:".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+    func signOutRemote(cookie: String) async {
+        guard !cookie.isEmpty,
+              let url = URL(string: "https://hentaila.com/auth?/logout") else {
+            return
         }
-        guard !cleaned.isEmpty else {
-            throw HLClientError.unauthorizedSession
-        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue(browserUA, forHTTPHeaderField: "User-Agent")
+        req.setValue("https://hentaila.com", forHTTPHeaderField: "Origin")
+        req.setValue("https://hentaila.com/hub", forHTTPHeaderField: "Referer")
+        req.setValue("true", forHTTPHeaderField: "x-sveltekit-action")
+        req.setValue(cookie, forHTTPHeaderField: "Cookie")
+        req.httpBody = Data()
+        _ = try? await session.data(for: req)
+    }
 
-        let candidates: [String]
-        if cleaned.contains("=") {
-            candidates = [cleaned]
-        } else {
-            candidates = [
-                "auth_session=\(cleaned)",
-                "session=\(cleaned)",
-                "hentaila_session=\(cleaned)"
-            ]
+    func validateSessionCookie(_ rawInput: String) async throws -> (cookieHeader: String, profile: HLUserProfile) {
+        let candidates = buildCookieCandidates(from: rawInput)
+        guard !candidates.isEmpty else {
+            throw HLClientError.unauthorizedSession
         }
 
         for candidate in candidates {
@@ -874,31 +890,118 @@ actor HLClient {
         throw HLClientError.unauthorizedSession
     }
 
+    private func buildCookieCandidates(from rawInput: String) -> [String] {
+        var cleaned = rawInput
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+        if cleaned.lowercased().hasPrefix("cookie:") {
+            cleaned = String(cleaned.dropFirst("cookie:".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard !cleaned.isEmpty else { return [] }
+
+        // Support Cookie-Editor / EditThisCookie JSON array or single cookie JSON object
+        if cleaned.hasPrefix("[") || cleaned.hasPrefix("{"),
+           let jsonData = cleaned.data(using: .utf8),
+           let json = try? JSONSerialization.jsonObject(with: jsonData) {
+            var pairs: [String] = []
+            if let items = json as? [[String: Any]] {
+                for item in items {
+                    if let name = item["name"] as? String, !name.isEmpty,
+                       let value = item["value"] as? String, !value.isEmpty {
+                        pairs.append("\(name)=\(value)")
+                    }
+                }
+            } else if let single = json as? [String: Any],
+                      let name = single["name"] as? String, !name.isEmpty,
+                      let value = single["value"] as? String, !value.isEmpty {
+                pairs.append("\(name)=\(value)")
+            }
+            if !pairs.isEmpty {
+                var results = [pairs.joined(separator: "; ")]
+                results.append(contentsOf: pairs)
+                return results
+            }
+        }
+
+        if cleaned.contains("=") {
+            let ignoredAttributes: Set<String> = [
+                "path", "domain", "expires", "max-age", "samesite", "httponly", "secure", "priority", "partitioned"
+            ]
+            let sanitizedPairs = cleaned
+                .split(separator: ";")
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { part in
+                    guard let eqIdx = part.firstIndex(of: "=") else { return false }
+                    let key = String(part[..<eqIdx]).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                    return !key.isEmpty && !ignoredAttributes.contains(key)
+                }
+
+            var results: [String] = []
+            if !sanitizedPairs.isEmpty {
+                results.append(sanitizedPairs.joined(separator: "; "))
+                results.append(contentsOf: sanitizedPairs)
+            }
+            if !results.contains(cleaned) {
+                results.append(cleaned)
+            }
+            return Array(NSOrderedSet(array: results).compactMap { $0 as? String })
+        }
+
+        return [
+            "auth_session=\(cleaned)",
+            "session=\(cleaned)",
+            "hentaila_session=\(cleaned)",
+            "lucia_auth_session=\(cleaned)",
+            "__session=\(cleaned)",
+            "token=\(cleaned)"
+        ]
+    }
+
     private func probeSessionCookie(_ cookieHeader: String) async throws -> HLUserProfile {
-        guard let url = URL(string: "https://hentaila.com/hub/__data.json") else {
-            throw HLClientError.unauthorizedSession
+        let probeEndpoints = [
+            ("https://hentaila.com/hub/__data.json", "https://hentaila.com/hub"),
+            ("https://hentaila.com/cuenta/__data.json", "https://hentaila.com/cuenta")
+        ]
+
+        for (endpoint, referer) in probeEndpoints {
+            guard let url = URL(string: endpoint) else { continue }
+            var req = URLRequest(url: url)
+            req.setValue(browserUA, forHTTPHeaderField: "User-Agent")
+            req.setValue(referer, forHTTPHeaderField: "Referer")
+            req.setValue("application/json", forHTTPHeaderField: "Accept")
+            req.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
+
+            guard let (data, response) = try? await session.data(for: req),
+                  let http = response as? HTTPURLResponse,
+                  (200...299).contains(http.statusCode),
+                  let authNode = HLDevalueParser.decodeAuthNode(from: data),
+                  let userDict = authNode["user"] as? [String: Any],
+                  let username = stringValue(userDict["username"]), !username.isEmpty else {
+                continue
+            }
+
+            let email = stringValue(userDict["email"]) ?? ""
+            let rawAvatar = stringValue(userDict["avatar"]) ?? ""
+            let avatarURLString = normalizeAvatarURL(rawAvatar)
+            return HLUserProfile(username: username, email: email, avatarURLString: avatarURLString)
         }
 
-        var req = URLRequest(url: url)
-        req.setValue(browserUA, forHTTPHeaderField: "User-Agent")
-        req.setValue("https://hentaila.com/hub", forHTTPHeaderField: "Referer")
-        req.setValue("application/json", forHTTPHeaderField: "Accept")
-        req.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
+        throw HLClientError.unauthorizedSession
+    }
 
-        let (data, response) = try await session.data(for: req)
-        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-            throw HLClientError.networkFailure("Error HTTP \(http.statusCode) al validar la sesión.")
+    private func normalizeAvatarURL(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        if trimmed.hasPrefix("http://") || trimmed.hasPrefix("https://") {
+            return trimmed
         }
-
-        guard let authNode = HLDevalueParser.decodeAuthNode(from: data),
-              let userDict = authNode["user"] as? [String: Any],
-              let username = stringValue(userDict["username"]), !username.isEmpty else {
-            throw HLClientError.unauthorizedSession
+        if trimmed.hasPrefix("//") {
+            return "https:\(trimmed)"
         }
-
-        let email = stringValue(userDict["email"]) ?? ""
-        let avatar = stringValue(userDict["avatar"]) ?? ""
-        return HLUserProfile(username: username, email: email, avatarURLString: avatar)
+        if trimmed.hasPrefix("/") {
+            return "https://hentaila.com\(trimmed)"
+        }
+        return "\(HLEndpoints.cdnBase)/\(trimmed)"
     }
 
     func fetchRemoteFavorites() async throws -> [HLMediaCard] {
@@ -942,13 +1045,17 @@ actor HLClient {
         req.httpMethod = "POST"
         req.setValue(browserUA, forHTTPHeaderField: "User-Agent")
         req.setValue("https://hentaila.com", forHTTPHeaderField: "Origin")
+        req.setValue("https://hentaila.com/cuenta/listas", forHTTPHeaderField: "Referer")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue(cookie, forHTTPHeaderField: "Cookie")
         req.httpBody = try JSONSerialization.data(withJSONObject: [
             "mediaId": mediaId,
             "favorite": isFavorite
         ])
-        _ = try await session.data(for: req)
+        let (_, response) = try await session.data(for: req)
+        if let http = response as? HTTPURLResponse, http.statusCode == 401 {
+            throw HLClientError.unauthorizedSession
+        }
     }
 
     private func getStringWithFinalURL(url: URL, referer: String) async throws -> (String, URL) {
