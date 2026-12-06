@@ -831,8 +831,8 @@ actor HLClient {
             let cookies = HTTPCookie.cookies(withResponseHeaderFields: headerFields, for: url)
             if !cookies.isEmpty {
                 let cookieHeader = cookies.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
-                let profile = try await validateSessionCookie(cookieHeader)
-                return (cookieHeader, profile)
+                let validated = try await validateSessionCookie(cookieHeader)
+                return (validated.cookieHeader, validated.profile)
             }
         }
 
@@ -844,14 +844,38 @@ actor HLClient {
         throw HLClientError.captchaRequired
     }
 
-    func validateSessionCookie(_ rawInput: String) async throws -> HLUserProfile {
+    func validateSessionCookie(_ rawInput: String) async throws -> (cookieHeader: String, profile: HLUserProfile) {
         var cleaned = rawInput
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
         if cleaned.lowercased().hasPrefix("cookie:") {
             cleaned = String(cleaned.dropFirst("cookie:".count)).trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        guard !cleaned.isEmpty, let url = URL(string: "https://hentaila.com/hub/__data.json") else {
+        guard !cleaned.isEmpty else {
+            throw HLClientError.unauthorizedSession
+        }
+
+        let candidates: [String]
+        if cleaned.contains("=") {
+            candidates = [cleaned]
+        } else {
+            candidates = [
+                "auth_session=\(cleaned)",
+                "session=\(cleaned)",
+                "hentaila_session=\(cleaned)"
+            ]
+        }
+
+        for candidate in candidates {
+            if let profile = try? await probeSessionCookie(candidate) {
+                return (candidate, profile)
+            }
+        }
+        throw HLClientError.unauthorizedSession
+    }
+
+    private func probeSessionCookie(_ cookieHeader: String) async throws -> HLUserProfile {
+        guard let url = URL(string: "https://hentaila.com/hub/__data.json") else {
             throw HLClientError.unauthorizedSession
         }
 
@@ -859,7 +883,7 @@ actor HLClient {
         req.setValue(browserUA, forHTTPHeaderField: "User-Agent")
         req.setValue("https://hentaila.com/hub", forHTTPHeaderField: "Referer")
         req.setValue("application/json", forHTTPHeaderField: "Accept")
-        req.setValue(cleaned, forHTTPHeaderField: "Cookie")
+        req.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
 
         let (data, response) = try await session.data(for: req)
         if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
