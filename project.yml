@@ -1,12 +1,11 @@
 name: HentaiLATV
 options:
   bundleIdPrefix: com.appletv.hentaila
-  deploymentTarget:
-    tvOS: "18.0"
 targets:
   HentaiLATV:
     type: application
     platform: tvOS
+    deploymentTarget: "18.0"
     sources:
       - Sources
       - Resources/Assets.xcassets
@@ -24,6 +23,27 @@ targets:
         SUPPORTED_PLATFORMS: appletvos
         TARGETED_DEVICE_FAMILY: "3"
         TVOS_DEPLOYMENT_TARGET: "18.0"
+        CODE_SIGN_IDENTITY: ""
+        CODE_SIGNING_REQUIRED: "NO"
+        CODE_SIGNING_ALLOWED: "NO"
+  HentaiLALink:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - CompanionSources
+    settings:
+      base:
+        INFOPLIST_FILE: CompanionInfo.plist
+        GENERATE_INFOPLIST_FILE: "NO"
+        PRODUCT_BUNDLE_IDENTIFIER: com.appletv.hentaila.link
+        MARKETING_VERSION: "1.2.0"
+        CURRENT_PROJECT_VERSION: "3"
+        SWIFT_VERSION: "5.0"
+        SDKROOT: iphoneos
+        SUPPORTED_PLATFORMS: iphoneos
+        TARGETED_DEVICE_FAMILY: "1,2"
+        IPHONEOS_DEPLOYMENT_TARGET: "16.0"
         CODE_SIGN_IDENTITY: ""
         CODE_SIGNING_REQUIRED: "NO"
         CODE_SIGNING_ALLOWED: "NO"

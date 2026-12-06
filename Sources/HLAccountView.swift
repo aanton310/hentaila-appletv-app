@@ -4,10 +4,7 @@ struct HLAccountView: View {
     @ObservedObject private var session = HLSessionStore.shared
     @StateObject private var lanBridge = HLLanAuthBridge()
 
-    @State private var email = ""
-    @State private var password = ""
-    @State private var cookieInput = ""
-    @State private var isSubmitting = false
+    @State private var isPairing = false
     @State private var statusMessage: String?
     @State private var errorMessage: String?
 
@@ -54,8 +51,8 @@ struct HLAccountView: View {
 
     private func startBridgeIfNeeded() {
         guard !session.isSignedIn else { return }
-        lanBridge.start { receivedCookie in
-            await signInCookieFromBridge(receivedCookie)
+        lanBridge.start { receivedSession in
+            await completePairing(with: receivedSession)
         }
     }
 
@@ -176,151 +173,105 @@ struct HLAccountView: View {
                     .background(.green.opacity(0.14), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
 
-            VStack(alignment: .leading, spacing: 18) {
-                Label("Método recomendado: Vincular con QR desde iPhone / PC", systemImage: "qrcode")
-                    .font(.headline)
-
-                Text("hentaila.com protege el login directo con Cloudflare Turnstile. Escanea este QR con tu teléfono (misma red Wi-Fi) para iniciar sesión en hentaila.com y enviar tu cookie al Apple TV sin usar el control remoto.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-
-                HStack(alignment: .top, spacing: 28) {
-                    if let urlStr = lanBridge.bridgeURLString,
-                       let qr = HLLanAuthBridge.qrImage(for: urlStr) {
+            HStack(alignment: .top, spacing: 36) {
+                VStack(spacing: 16) {
+                    if let qrPayload = lanBridge.qrPayloadString,
+                       let qr = HLLanAuthBridge.qrImage(for: qrPayload) {
                         Image(uiImage: qr)
                             .interpolation(.none)
                             .resizable()
                             .scaledToFit()
-                            .frame(width: 190, height: 190)
-                            .padding(12)
-                            .background(Color.white, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    }
-
-                    VStack(alignment: .leading, spacing: 14) {
-                        if let urlStr = lanBridge.bridgeURLString {
-                            Text("Abre este enlace en tu teléfono o PC:")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            Text(urlStr)
-                                .font(.title3.weight(.bold))
-                                .foregroundStyle(Color.accentColor)
-                        }
-
-                        if let bridgeStatus = lanBridge.lastStatus {
-                            Text(bridgeStatus)
-                                .font(.caption)
-                                .foregroundStyle(.orange)
-                        }
-
-                        TextField("O pega tu cookie aquí (auth_session=… o JSON)", text: $cookieInput)
-                            .autocorrectionDisabled(true)
-
-                        HStack(spacing: 14) {
-                            Button {
-                                Task { await signInCookie() }
-                            } label: {
-                                if isSubmitting {
-                                    ProgressView()
-                                } else {
-                                    Label("Vincular cookie de sesión", systemImage: "link.circle.fill")
-                                }
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .disabled(isSubmitting || cookieInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-
-                            Button {
-                                startBridgeIfNeeded()
-                            } label: {
-                                Label(lanBridge.isRunning ? "Regenerar QR" : "Iniciar QR local", systemImage: "qrcode.viewfinder")
-                            }
-                            .buttonStyle(.bordered)
-                        }
-                    }
-                }
-            }
-            .padding(28)
-            .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .focusSection()
-
-            VStack(alignment: .leading, spacing: 16) {
-                Text("Conectar con correo y contraseña")
-                    .font(.headline)
-
-                Text("Nota: Si hentaila.com solicita verificación Turnstile/CAPTCHA en tu red, usa el código QR de arriba. Tus Favoritos e Historial locales también funcionan sin cuenta.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
-                TextField("Correo electrónico", text: $email)
-                    .textContentType(.emailAddress)
-                    .autocorrectionDisabled(true)
-
-                SecureField("Contraseña", text: $password)
-                    .textContentType(.password)
-
-                Button {
-                    Task { await signInCredentials() }
-                } label: {
-                    if isSubmitting {
-                        ProgressView()
+                            .frame(width: 240, height: 240)
+                            .padding(16)
+                            .background(Color.white, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                     } else {
-                        Label("Iniciar sesión", systemImage: "person.badge.key.fill")
+                        RoundedRectangle(cornerRadius: 20, style: .continuous)
+                            .fill(.white.opacity(0.08))
+                            .frame(width: 272, height: 272)
+                            .overlay {
+                                ProgressView()
+                            }
+                    }
+
+                    if let urlStr = lanBridge.bridgeURLString {
+                        Text(urlStr)
+                            .font(.callout.weight(.bold))
+                            .foregroundStyle(Color.accentColor)
                     }
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(isSubmitting || email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || password.isEmpty)
+
+                VStack(alignment: .leading, spacing: 20) {
+                    Label("Inicia sesión sin escribir contraseñas en el TV", systemImage: "iphone.and.arrow.forward")
+                        .font(.title3.weight(.bold))
+
+                    Text("hentaila.com protege el acceso con verificación Cloudflare Turnstile (y Google/Discord), por lo que el inicio de sesión se completa automáticamente desde tu iPhone o computadora sin copiar ningún código ni texto raro.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+
+                    VStack(alignment: .leading, spacing: 12) {
+                        Label("Opción 1 · iPhone / iPad (HentaiLA Link)", systemImage: "1.circle.fill")
+                            .font(.headline)
+                        Text("Abre la app HentaiLA Link en la misma red Wi-Fi, selecciona «HentaiLA Apple TV» (o escanea el QR) e inicia sesión normalmente en hentaila.com. Tu TV se conectará solo.")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+
+                        Label("Opción 2 · PC Windows / Mac", systemImage: "2.circle.fill")
+                            .font(.headline)
+                            .padding(.top, 6)
+                        Text("Ejecuta Conectar-HentaiLA en tu computadora, inicia sesión con correo, Google o Discord en la ventana que se abre y el vínculo con tu Apple TV será automático.")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    HStack(spacing: 16) {
+                        if isPairing {
+                            ProgressView()
+                            Text("Verificando sesión recibida…")
+                                .font(.callout.weight(.semibold))
+                                .foregroundStyle(Color.accentColor)
+                        } else if lanBridge.isRunning {
+                            ProgressView()
+                                .scaleEffect(0.85)
+                            Text("Esperando conexión desde tu iPhone o PC…")
+                                .font(.callout)
+                                .foregroundStyle(.green)
+                        }
+
+                        Spacer()
+
+                        Button {
+                            startBridgeIfNeeded()
+                        } label: {
+                            Label("Reiniciar enlace Wi-Fi", systemImage: "arrow.clockwise")
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                    .padding(.top, 8)
+                    .focusSection()
+
+                    if let bridgeStatus = lanBridge.lastStatus {
+                        Text(bridgeStatus)
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    }
+                }
             }
-            .padding(28)
-            .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .focusSection()
+            .padding(32)
+            .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         }
     }
 
-    private func signInCredentials() async {
-        isSubmitting = true
+    private func completePairing(with rawSession: String) async -> Result<HLUserProfile, Error> {
+        isPairing = true
         errorMessage = nil
         statusMessage = nil
+        defer { isPairing = false }
         do {
-            let result = try await HLClient.shared.signInWithCredentials(email: email, password: password)
+            let result = try await HLClient.shared.validateSessionCookie(rawSession)
             session.setAuthenticatedSession(cookieHeader: result.cookieHeader, profile: result.profile)
             await session.syncRemoteFavorites()
-            password = ""
             lanBridge.stop()
-            statusMessage = "Sesión iniciada como \(result.profile.username)."
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-        isSubmitting = false
-    }
-
-    private func signInCookie() async {
-        isSubmitting = true
-        errorMessage = nil
-        statusMessage = nil
-        do {
-            let result = try await HLClient.shared.validateSessionCookie(cookieInput)
-            session.setAuthenticatedSession(cookieHeader: result.cookieHeader, profile: result.profile)
-            await session.syncRemoteFavorites()
-            cookieInput = ""
-            lanBridge.stop()
-            statusMessage = "Sesión vinculada como \(result.profile.username)."
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-        isSubmitting = false
-    }
-
-    private func signInCookieFromBridge(_ rawCookie: String) async -> Result<HLUserProfile, Error> {
-        isSubmitting = true
-        errorMessage = nil
-        statusMessage = nil
-        defer { isSubmitting = false }
-        do {
-            let result = try await HLClient.shared.validateSessionCookie(rawCookie)
-            session.setAuthenticatedSession(cookieHeader: result.cookieHeader, profile: result.profile)
-            await session.syncRemoteFavorites()
-            cookieInput = ""
-            lanBridge.stop()
-            statusMessage = "Sesión vinculada desde QR como \(result.profile.username)."
+            statusMessage = "Sesión conectada automáticamente como \(result.profile.username)."
             return .success(result.profile)
         } catch {
             errorMessage = error.localizedDescription

@@ -24,7 +24,7 @@ jobs:
             sudo xcode-select -s "$XCODE_APP"
           fi
           xcodebuild -version
-          xcodebuild -showsdks | grep -i tvos
+          xcodebuild -showsdks | grep -i -E "tvos|iphoneos"
 
       - name: Install XcodeGen
         run: |
@@ -49,21 +49,48 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             build
 
-      - name: Verify App Bundle
+      - name: Build Unsigned iOS Companion App (HentaiLA Link)
+        run: |
+          xcodebuild \
+            -project HentaiLATV.xcodeproj \
+            -scheme HentaiLALink \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Verify App Bundles
         run: |
           ls -la build/Build/Products/Release-appletvos/HentaiLATV.app
           plutil -p build/Build/Products/Release-appletvos/HentaiLATV.app/Info.plist
+          ls -la build/Build/Products/Release-iphoneos/HentaiLALink.app
+          plutil -p build/Build/Products/Release-iphoneos/HentaiLALink.app/Info.plist
 
-      - name: Package tvOS IPA
+      - name: Package IPAs
         run: |
-          rm -rf Payload HentaiLATV-unsigned.ipa
+          rm -rf Payload HentaiLATV-unsigned.ipa HentaiLALink-unsigned.ipa
           mkdir -p Payload
           cp -R build/Build/Products/Release-appletvos/HentaiLATV.app Payload/
           zip -r HentaiLATV-unsigned.ipa Payload
+          rm -rf Payload
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/HentaiLALink.app Payload/
+          zip -r HentaiLALink-unsigned.ipa Payload
 
-      - name: Upload IPA Artifact
+      - name: Upload tvOS IPA Artifact
         uses: actions/upload-artifact@v4
         with:
           name: HentaiLATV-unsigned-ipa
           path: HentaiLATV-unsigned.ipa
+          if-no-files-found: error
+
+      - name: Upload iOS Companion IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: HentaiLALink-unsigned-ipa
+          path: HentaiLALink-unsigned.ipa
           if-no-files-found: error
