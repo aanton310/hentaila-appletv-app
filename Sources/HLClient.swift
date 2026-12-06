@@ -31,6 +31,8 @@ actor HLClient {
 
     private let browserUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
     private let session: URLSession
+    private var cachedHomeCards: [HLMediaCard] = []
+    private var cachedCatalogCards: [HLMediaCard] = []
 
     private let adDomainBlocklist: [String] = [
         "adtng.com", "tsyndicate.com", "doubleclick.net", "googlesyndication.com",
@@ -68,6 +70,20 @@ actor HLClient {
         let featured = featuredRaw.compactMap(parseCard)
         let latestMedia = latestMediaRaw.compactMap(parseCard)
         let latestEpisodes = latestEpRaw.compactMap(parseLatestEpisode)
+
+        cacheCards(featured + latestMedia + latestEpisodes.map {
+            HLMediaCard(
+                id: $0.mediaId,
+                slug: $0.slug,
+                title: $0.seriesTitle,
+                synopsis: "",
+                category: "OVA",
+                statusCode: 0,
+                startDate: "",
+                posterURL: $0.posterURL,
+                backdropURL: HLEndpoints.backdropURL(mediaId: $0.mediaId)
+            )
+        })
 
         return HLHomeFeed(
             featured: featured,
@@ -113,7 +129,21 @@ actor HLClient {
         let root = try HLDevalueParser.decodeLastDataNode(from: data)
 
         let resultsRaw = (root["results"] as? [Any] ?? []).compactMap { $0 as? [String: Any] }
-        let items = resultsRaw.compactMap(parseCard)
+        var items = resultsRaw.compactMap(parseCard)
+        if !items.isEmpty {
+            cacheCatalog(items)
+        } else if page == 1,
+                  let htmlItems = try? await fetchCatalogFromHTML(
+                    search: search,
+                    genreSlug: genreSlug,
+                    status: status,
+                    order: order,
+                    uncensoredOnly: uncensoredOnly
+                  ),
+                  !htmlItems.isEmpty {
+            items = htmlItems
+            cacheCatalog(items)
+        }
 
         var genres: [HLGenre] = []
         if let genresMap = root["genresIdsMap"] as? [String: Any] {
@@ -201,28 +231,15 @@ actor HLClient {
             }
         }
 
-        // Final fallback: match against Home feed so titles visible on Home are always findable.
-        if genreSlug == nil, status == nil, !uncensoredOnly,
-           let home = try? await fetchHome() {
+        // Final fallback: match against cached Home/Catalog items (fetching Home if cache is empty).
+        if genreSlug == nil, status == nil, !uncensoredOnly {
+            if cachedHomeCards.isEmpty {
+                _ = try? await fetchHome()
+            }
             var seen = Set<Int>()
             var candidates: [HLMediaCard] = []
-            for card in home.featured + home.latestMedia where seen.insert(card.id).inserted {
+            for card in cachedHomeCards + cachedCatalogCards where seen.insert(card.id).inserted {
                 candidates.append(card)
-            }
-            for ep in home.latestEpisodes where seen.insert(ep.mediaId).inserted {
-                candidates.append(
-                    HLMediaCard(
-                        id: ep.mediaId,
-                        slug: ep.slug,
-                        title: ep.seriesTitle,
-                        synopsis: "",
-                        category: "OVA",
-                        statusCode: 0,
-                        startDate: "",
-                        posterURL: ep.posterURL,
-                        backdropURL: HLEndpoints.backdropURL(mediaId: ep.mediaId)
-                    )
-                )
             }
             let matched = candidates.filter { matchesQuery($0.title, query: trimmed) || matchesQuery($0.slug, query: trimmed) }
             if !matched.isEmpty {
@@ -237,6 +254,77 @@ actor HLClient {
         }
 
         return primary
+    }
+
+    private func cacheCards(_ cards: [HLMediaCard]) {
+        var seen = Set(cachedHomeCards.map(\.id))
+        for c in cards where seen.insert(c.id).inserted {
+            cachedHomeCards.append(c)
+        }
+    }
+
+    private func cacheCatalog(_ cards: [HLMediaCard]) {
+        var seen = Set(cachedCatalogCards.map(\.id))
+        for c in cards where seen.insert(c.id).inserted {
+            cachedCatalogCards.append(c)
+        }
+    }
+
+    private func fetchCatalogFromHTML(
+        search: String?,
+        genreSlug: String?,
+        status: String?,
+        order: String?,
+        uncensoredOnly: Bool
+    ) async throws -> [HLMediaCard] {
+        var components = URLComponents(string: "https://hentaila.com/catalogo")
+        var queryItems: [URLQueryItem] = []
+        if let search = search?.trimmingCharacters(in: .whitespacesAndNewlines), !search.isEmpty {
+            queryItems.append(URLQueryItem(name: "search", value: search))
+        }
+        if let genreSlug = genreSlug?.trimmingCharacters(in: .whitespacesAndNewlines), !genreSlug.isEmpty {
+            queryItems.append(URLQueryItem(name: "genre", value: genreSlug))
+        }
+        if let status = status?.trimmingCharacters(in: .whitespacesAndNewlines), !status.isEmpty {
+            queryItems.append(URLQueryItem(name: "status", value: status))
+        }
+        if let order, !order.isEmpty, order != "default" {
+            queryItems.append(URLQueryItem(name: "order", value: order))
+        }
+        if uncensoredOnly {
+            queryItems.append(URLQueryItem(name: "uncensored", value: "true"))
+        }
+        if !queryItems.isEmpty {
+            components?.queryItems = queryItems
+        }
+        guard let url = components?.url else { return [] }
+        let (html, _) = try await getStringWithFinalURL(url: url, referer: "https://hentaila.com/catalogo")
+        let pattern = #"href="/media/([^"/]+)"[^>]*>.*?<img[^>]+src="https://cdn\.hentaila\.com/covers/(\d+)\.jpg"[^>]*alt="([^"]*)""#
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.dotMatchesLineSeparators]) else {
+            return []
+        }
+        let ns = html as NSString
+        var seen = Set<Int>()
+        var cards: [HLMediaCard] = []
+        for m in regex.matches(in: html, range: NSRange(location: 0, length: ns.length)) where m.numberOfRanges >= 4 {
+            let slug = ns.substring(with: m.range(at: 1))
+            guard let id = Int(ns.substring(with: m.range(at: 2))), seen.insert(id).inserted else { continue }
+            let title = ns.substring(with: m.range(at: 3)).trimmingCharacters(in: .whitespacesAndNewlines)
+            cards.append(
+                HLMediaCard(
+                    id: id,
+                    slug: slug,
+                    title: title.isEmpty ? slug : title,
+                    synopsis: "",
+                    category: "OVA",
+                    statusCode: 0,
+                    startDate: "",
+                    posterURL: HLEndpoints.coverURL(mediaId: id),
+                    backdropURL: HLEndpoints.backdropURL(mediaId: id)
+                )
+            )
+        }
+        return cards
     }
 
     private func normalizeSearchText(_ input: String) -> String {
@@ -757,7 +845,9 @@ actor HLClient {
     }
 
     func validateSessionCookie(_ rawInput: String) async throws -> HLUserProfile {
-        var cleaned = rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        var cleaned = rawInput
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
         if cleaned.lowercased().hasPrefix("cookie:") {
             cleaned = String(cleaned.dropFirst("cookie:".count)).trimmingCharacters(in: .whitespacesAndNewlines)
         }

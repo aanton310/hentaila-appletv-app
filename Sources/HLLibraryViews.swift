@@ -13,7 +13,10 @@ struct HLFavoritesView: View {
     ]
 
     var body: some View {
-        ScrollView {
+        ZStack {
+            HLAmbientBackground()
+
+            ScrollView {
             VStack(alignment: .leading, spacing: 28) {
                 HStack(spacing: 16) {
                     Text("Favoritos (\(favorites.items.count))")
@@ -105,6 +108,7 @@ struct HLFavoritesView: View {
             .padding(.bottom, 80)
         }
         .scrollClipDisabled()
+        }
     }
 }
 
@@ -124,7 +128,10 @@ struct HLHistoryView: View {
     }()
 
     var body: some View {
-        ScrollView {
+        ZStack {
+            HLAmbientBackground()
+
+            ScrollView {
             VStack(alignment: .leading, spacing: 28) {
                 HStack(spacing: 16) {
                     Text("Historial (\(history.entries.count))")
@@ -185,6 +192,7 @@ struct HLHistoryView: View {
             .padding(.bottom, 80)
         }
         .scrollClipDisabled()
+        }
         .alert("¿Limpiar historial?", isPresented: $confirmClear) {
             Button("Cancelar", role: .cancel) {}
             Button("Limpiar", role: .destructive) {

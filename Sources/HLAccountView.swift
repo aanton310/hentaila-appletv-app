@@ -11,7 +11,10 @@ struct HLAccountView: View {
     @State private var errorMessage: String?
 
     var body: some View {
-        ScrollView {
+        ZStack {
+            HLAmbientBackground()
+
+            ScrollView {
             VStack(alignment: .leading, spacing: 30) {
                 HStack(spacing: 16) {
                     Text("Cuenta de HentaiLA")
@@ -32,6 +35,7 @@ struct HLAccountView: View {
             .padding(.bottom, 80)
         }
         .scrollClipDisabled()
+        }
     }
 
     private func signedInCard(_ profile: HLUserProfile) -> some View {
@@ -203,7 +207,9 @@ struct HLAccountView: View {
     }
 
     private func cleanCookieString(_ raw: String) -> String {
-        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        var s = raw
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
         if s.lowercased().hasPrefix("cookie:") {
             s = String(s.dropFirst("cookie:".count)).trimmingCharacters(in: .whitespacesAndNewlines)
         }

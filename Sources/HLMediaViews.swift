@@ -2,6 +2,45 @@ import AVFoundation
 import AVKit
 import SwiftUI
 
+struct HLAmbientBackground: View {
+    var backdropURL: URL? = nil
+
+    var body: some View {
+        ZStack {
+            Color(red: 0.035, green: 0.035, blue: 0.065)
+
+            if let backdropURL {
+                AsyncImage(url: backdropURL) { phase in
+                    if case .success(let img) = phase {
+                        img.resizable().scaledToFill()
+                    }
+                }
+                .opacity(0.24)
+                .blur(radius: 48)
+                .animation(.easeInOut(duration: 0.5), value: backdropURL)
+            }
+
+            RadialGradient(
+                colors: [Color.accentColor.opacity(0.22), .clear],
+                center: .topLeading,
+                startRadius: 40,
+                endRadius: 900
+            )
+
+            LinearGradient(
+                colors: [
+                    .clear,
+                    Color(red: 0.04, green: 0.035, blue: 0.07).opacity(0.86),
+                    Color(red: 0.025, green: 0.025, blue: 0.045)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        }
+        .ignoresSafeArea()
+    }
+}
+
 struct HLPosterTile: View {
     let card: HLMediaCard
 

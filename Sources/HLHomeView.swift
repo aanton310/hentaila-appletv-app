@@ -21,7 +21,7 @@ struct HLHomeView: View {
 
     var body: some View {
         ZStack {
-            ambientBackground
+            HLAmbientBackground(backdropURL: activeHero?.backdropURL ?? activeHero?.posterURL)
 
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 44) {
@@ -85,7 +85,6 @@ struct HLHomeView: View {
                         .padding(.top, 6)
                     }
                 }
-                .padding(.top, 36)
                 .padding(.bottom, 90)
             }
             .scrollClipDisabled()
@@ -97,34 +96,6 @@ struct HLHomeView: View {
         }
     }
 
-    private var ambientBackground: some View {
-        ZStack {
-            Color(red: 0.04, green: 0.04, blue: 0.07)
-
-            if let backdropURL = activeHero?.backdropURL ?? activeHero?.posterURL {
-                AsyncImage(url: backdropURL) { phase in
-                    if case .success(let img) = phase {
-                        img.resizable().scaledToFill()
-                    }
-                }
-                .opacity(0.22)
-                .blur(radius: 46)
-                .animation(.easeInOut(duration: 0.5), value: activeHero?.id)
-            }
-
-            LinearGradient(
-                colors: [
-                    Color.accentColor.opacity(0.18),
-                    Color(red: 0.05, green: 0.04, blue: 0.08).opacity(0.88),
-                    Color(red: 0.03, green: 0.03, blue: 0.05)
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottom
-            )
-        }
-        .ignoresSafeArea()
-    }
-
     private func heroSpotlight(_ hero: HLMediaCard) -> some View {
         VStack(alignment: .leading, spacing: 18) {
             ZStack(alignment: .bottomLeading) {
@@ -134,96 +105,109 @@ struct HLHomeView: View {
                         img.resizable().scaledToFill()
                     default:
                         LinearGradient(
-                            colors: [Color.accentColor.opacity(0.32), Color.black.opacity(0.9)],
+                            colors: [Color.accentColor.opacity(0.35), Color.black.opacity(0.95)],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         )
                     }
                 }
                 .frame(maxWidth: .infinity)
-                .frame(height: 500)
+                .frame(height: 580)
                 .clipped()
 
                 LinearGradient(
-                    colors: [.clear, .black.opacity(0.45), .black.opacity(0.96)],
+                    colors: [.clear, .black.opacity(0.35), Color(red: 0.035, green: 0.035, blue: 0.065)],
                     startPoint: .top,
                     endPoint: .bottom
                 )
 
                 LinearGradient(
-                    colors: [.black.opacity(0.86), .black.opacity(0.35), .clear],
+                    colors: [.black.opacity(0.90), .black.opacity(0.45), .clear],
                     startPoint: .leading,
                     endPoint: .trailing
                 )
 
-                VStack(alignment: .leading, spacing: 16) {
-                    HStack(spacing: 10) {
-                        Label("DESTACADO", systemImage: "flame.fill")
-                            .font(.caption.weight(.heavy))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(Color.accentColor, in: Capsule())
-
-                        if !hero.category.isEmpty {
-                            heroPill(hero.category)
-                        }
-
-                        if !hero.startDate.isEmpty {
-                            heroPill(String(hero.startDate.prefix(4)))
-                        }
-
-                        if hero.statusCode == 1 {
-                            Text("En emisión")
-                                .font(.caption.weight(.bold))
+                HStack(alignment: .bottom, spacing: 36) {
+                    VStack(alignment: .leading, spacing: 16) {
+                        HStack(spacing: 10) {
+                            Label("DESTACADO", systemImage: "flame.fill")
+                                .font(.caption.weight(.heavy))
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 6)
-                                .background(Color.green.opacity(0.85), in: Capsule())
+                                .background(Color.accentColor, in: Capsule())
+
+                            if !hero.category.isEmpty {
+                                heroPill(hero.category)
+                            }
+
+                            if !hero.startDate.isEmpty {
+                                heroPill(String(hero.startDate.prefix(4)))
+                            }
+
+                            if hero.statusCode == 1 {
+                                Text("En emisión")
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 6)
+                                    .background(Color.green.opacity(0.85), in: Capsule())
+                            }
                         }
+
+                        Text(hero.title)
+                            .font(.largeTitle.weight(.heavy))
+                            .foregroundStyle(.white)
+                            .lineLimit(2)
+                            .frame(maxWidth: 860, alignment: .leading)
+
+                        if !hero.synopsis.isEmpty {
+                            Text(hero.synopsis)
+                                .font(.body)
+                                .foregroundStyle(.white.opacity(0.88))
+                                .lineLimit(3)
+                                .frame(maxWidth: 760, alignment: .leading)
+                        }
+
+                        HStack(spacing: 18) {
+                            Button {
+                                onPlayEpisode(hero.slug, 1)
+                            } label: {
+                                Label("Reproducir Ep. 1", systemImage: "play.fill")
+                            }
+                            .buttonStyle(.borderedProminent)
+
+                            Button {
+                                onOpenMedia(hero)
+                            } label: {
+                                Label("Ver ficha y episodios", systemImage: "info.circle")
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                        .padding(.top, 4)
+                        .focusSection()
                     }
 
-                    Text(hero.title)
-                        .font(.largeTitle.weight(.heavy))
-                        .foregroundStyle(.white)
-                        .lineLimit(2)
-                        .frame(maxWidth: 880, alignment: .leading)
+                    Spacer()
 
-                    if !hero.synopsis.isEmpty {
-                        Text(hero.synopsis)
-                            .font(.body)
-                            .foregroundStyle(.white.opacity(0.88))
-                            .lineLimit(3)
-                            .frame(maxWidth: 780, alignment: .leading)
-                    }
-
-                    HStack(spacing: 18) {
-                        Button {
-                            onPlayEpisode(hero.slug, 1)
-                        } label: {
-                            Label("Reproducir Ep. 1", systemImage: "play.fill")
+                    AsyncImage(url: hero.posterURL) { phase in
+                        if case .success(let img) = phase {
+                            img.resizable().scaledToFill()
+                        } else {
+                            Color.white.opacity(0.08)
                         }
-                        .buttonStyle(.borderedProminent)
-
-                        Button {
-                            onOpenMedia(hero)
-                        } label: {
-                            Label("Ver ficha y episodios", systemImage: "info.circle")
-                        }
-                        .buttonStyle(.bordered)
                     }
-                    .padding(.top, 4)
-                    .focusSection()
+                    .frame(width: 210, height: 300)
+                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.24), lineWidth: 1.5)
+                    }
+                    .shadow(color: .black.opacity(0.65), radius: 22, y: 12)
                 }
-                .padding(44)
+                .padding(.horizontal, 60)
+                .padding(.bottom, 42)
             }
-            .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 26, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.16), lineWidth: 1.5)
-            }
-            .shadow(color: .black.opacity(0.55), radius: 24, y: 14)
-            .padding(.horizontal, 60)
 
             if featured.count > 1 {
                 ScrollView(.horizontal, showsIndicators: false) {
