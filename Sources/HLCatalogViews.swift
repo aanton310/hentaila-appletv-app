@@ -45,6 +45,7 @@ struct HLCatalogView: View {
     @State private var hasMore = false
     @State private var isLoading = false
     @State private var errorMessage: String?
+    @State private var activeTask: Task<Void, Never>?
 
     private let columns = [
         GridItem(.adaptive(minimum: 210, maximum: 250), spacing: 36)
@@ -58,7 +59,7 @@ struct HLCatalogView: View {
                         ForEach(HLCatalogOrder.allCases) { item in
                             Button(item.rawValue) {
                                 order = item
-                                Task { await reload() }
+                                triggerReload()
                             }
                             .buttonStyle(.borderedProminent)
                             .tint(order == item ? Color.accentColor : Color.white.opacity(0.16))
@@ -71,7 +72,7 @@ struct HLCatalogView: View {
                         ForEach(HLCatalogStatus.allCases) { item in
                             Button(item.rawValue) {
                                 status = item
-                                Task { await reload() }
+                                triggerReload()
                             }
                             .buttonStyle(.borderedProminent)
                             .tint(status == item ? Color.accentColor : Color.white.opacity(0.16))
@@ -83,7 +84,7 @@ struct HLCatalogView: View {
 
                         Button {
                             uncensoredOnly.toggle()
-                            Task { await reload() }
+                            triggerReload()
                         } label: {
                             Label("Sin censura", systemImage: uncensoredOnly ? "checkmark.circle.fill" : "circle")
                         }
@@ -102,7 +103,7 @@ struct HLCatalogView: View {
                         HStack(spacing: 12) {
                             Button("Todos los géneros") {
                                 selectedGenre = nil
-                                Task { await reload() }
+                                triggerReload()
                             }
                             .buttonStyle(.borderedProminent)
                             .tint(selectedGenre == nil ? Color.accentColor : Color.white.opacity(0.12))
@@ -110,7 +111,7 @@ struct HLCatalogView: View {
                             ForEach(availableGenres) { genre in
                                 Button(genre.name) {
                                     selectedGenre = genre
-                                    Task { await reload() }
+                                    triggerReload()
                                 }
                                 .buttonStyle(.borderedProminent)
                                 .tint(selectedGenre?.id == genre.id ? Color.accentColor : Color.white.opacity(0.12))
@@ -191,6 +192,13 @@ struct HLCatalogView: View {
         }
     }
 
+    private func triggerReload() {
+        activeTask?.cancel()
+        activeTask = Task {
+            await reload()
+        }
+    }
+
     private func reload() async {
         isLoading = true
         errorMessage = nil
@@ -204,15 +212,21 @@ struct HLCatalogView: View {
                 order: order.orderParam,
                 uncensoredOnly: uncensoredOnly
             )
+            guard !Task.isCancelled else { return }
             items = res.items
             if !res.genres.isEmpty {
                 availableGenres = res.genres
             }
             hasMore = res.hasNextPage
+        } catch is CancellationError {
+            return
         } catch {
+            guard !Task.isCancelled else { return }
             errorMessage = error.localizedDescription
         }
-        isLoading = false
+        if !Task.isCancelled {
+            isLoading = false
+        }
     }
 
     private func loadMore() async {
@@ -247,12 +261,14 @@ struct HLSearchView: View {
     @State private var uncensoredOnly = false
     @State private var selectedGenre: HLGenre? = nil
     @State private var availableGenres: [HLGenre] = []
+    @State private var suggestions: [HLMediaCard] = []
     @State private var results: [HLMediaCard] = []
     @State private var page = 1
     @State private var hasMore = false
     @State private var isSearching = false
     @State private var didSearch = false
     @State private var errorMessage: String?
+    @State private var searchTask: Task<Void, Never>?
 
     private let columns = [
         GridItem(.adaptive(minimum: 210, maximum: 250), spacing: 36)
@@ -274,11 +290,23 @@ struct HLSearchView: View {
                         .autocorrectionDisabled(true)
                         .submitLabel(.search)
                         .onSubmit {
-                            Task { await performSearch() }
+                            triggerSearch(immediate: true)
+                        }
+                        .onChange(of: query) { _, newValue in
+                            let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if trimmed.isEmpty && !hasActiveFilters {
+                                searchTask?.cancel()
+                                results = []
+                                didSearch = false
+                                errorMessage = nil
+                                isSearching = false
+                            } else if trimmed.count >= 2 || hasActiveFilters {
+                                triggerSearch(immediate: false)
+                            }
                         }
 
                     Button {
-                        Task { await performSearch() }
+                        triggerSearch(immediate: true)
                     } label: {
                         Label("Buscar", systemImage: "magnifyingglass")
                     }
@@ -287,6 +315,7 @@ struct HLSearchView: View {
 
                     if !query.isEmpty || hasActiveFilters {
                         Button("Limpiar") {
+                            searchTask?.cancel()
                             query = ""
                             order = .default
                             status = .all
@@ -295,6 +324,7 @@ struct HLSearchView: View {
                             results = []
                             didSearch = false
                             errorMessage = nil
+                            isSearching = false
                         }
                         .buttonStyle(.bordered)
                     }
@@ -307,7 +337,7 @@ struct HLSearchView: View {
                         ForEach(HLCatalogStatus.allCases) { item in
                             Button(item.rawValue) {
                                 status = item
-                                if canSearch { Task { await performSearch() } }
+                                triggerSearch(immediate: true)
                             }
                             .buttonStyle(.borderedProminent)
                             .tint(status == item ? Color.accentColor : Color.white.opacity(0.16))
@@ -319,7 +349,7 @@ struct HLSearchView: View {
 
                         Button {
                             uncensoredOnly.toggle()
-                            if canSearch { Task { await performSearch() } }
+                            triggerSearch(immediate: true)
                         } label: {
                             Label("Sin censura", systemImage: uncensoredOnly ? "checkmark.circle.fill" : "circle")
                         }
@@ -333,7 +363,7 @@ struct HLSearchView: View {
                         ForEach(HLCatalogOrder.allCases) { item in
                             Button(item.rawValue) {
                                 order = item
-                                if canSearch { Task { await performSearch() } }
+                                triggerSearch(immediate: true)
                             }
                             .buttonStyle(.borderedProminent)
                             .tint(order == item ? Color.accentColor : Color.white.opacity(0.16))
@@ -351,7 +381,12 @@ struct HLSearchView: View {
                         HStack(spacing: 12) {
                             Button("Todos los géneros") {
                                 selectedGenre = nil
-                                if canSearch { Task { await performSearch() } }
+                                if canSearch {
+                                    triggerSearch(immediate: true)
+                                } else {
+                                    results = []
+                                    didSearch = false
+                                }
                             }
                             .buttonStyle(.borderedProminent)
                             .tint(selectedGenre == nil ? Color.accentColor : Color.white.opacity(0.12))
@@ -359,7 +394,7 @@ struct HLSearchView: View {
                             ForEach(availableGenres) { genre in
                                 Button(genre.name) {
                                     selectedGenre = genre
-                                    Task { await performSearch() }
+                                    triggerSearch(immediate: true)
                                 }
                                 .buttonStyle(.borderedProminent)
                                 .tint(selectedGenre?.id == genre.id ? Color.accentColor : Color.white.opacity(0.12))
@@ -393,6 +428,22 @@ struct HLSearchView: View {
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 60)
                         .padding(.top, 50)
+                } else if !didSearch && !suggestions.isEmpty {
+                    Text("Sugerencias para ti")
+                        .font(.title3.weight(.bold))
+                        .padding(.horizontal, 60)
+
+                    LazyVGrid(columns: columns, spacing: 44) {
+                        ForEach(suggestions) { card in
+                            Button {
+                                onOpenMedia(card)
+                            } label: {
+                                HLPosterTile(card: card)
+                            }
+                            .buttonStyle(.card)
+                        }
+                    }
+                    .padding(.horizontal, 60)
                 } else if results.isEmpty {
                     Text("Escribe o dicta el título, o selecciona un filtro para explorar.")
                         .font(.headline)
@@ -437,11 +488,33 @@ struct HLSearchView: View {
         }
         .scrollClipDisabled()
         .task {
-            if availableGenres.isEmpty {
+            if availableGenres.isEmpty || suggestions.isEmpty {
                 if let res = try? await HLClient.shared.fetchCatalog(page: 1) {
-                    availableGenres = res.genres
+                    if availableGenres.isEmpty {
+                        availableGenres = res.genres
+                    }
+                    if suggestions.isEmpty {
+                        suggestions = res.items
+                    }
                 }
             }
+        }
+    }
+
+    private func triggerSearch(immediate: Bool) {
+        searchTask?.cancel()
+        guard canSearch else {
+            results = []
+            didSearch = false
+            isSearching = false
+            return
+        }
+        searchTask = Task {
+            if !immediate {
+                try? await Task.sleep(nanoseconds: 400_000_000)
+                guard !Task.isCancelled else { return }
+            }
+            await performSearch()
         }
     }
 
@@ -462,15 +535,21 @@ struct HLSearchView: View {
                 order: order.orderParam,
                 uncensoredOnly: uncensoredOnly
             )
+            guard !Task.isCancelled else { return }
             results = res.items
             if !res.genres.isEmpty {
                 availableGenres = res.genres
             }
             hasMore = res.hasNextPage
+        } catch is CancellationError {
+            return
         } catch {
+            guard !Task.isCancelled else { return }
             errorMessage = error.localizedDescription
         }
-        isSearching = false
+        if !Task.isCancelled {
+            isSearching = false
+        }
     }
 
     private func loadMoreResults() async {

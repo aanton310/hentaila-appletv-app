@@ -112,7 +112,7 @@ actor HLClient {
         let data = try await getData(url: url, referer: "https://hentaila.com/catalogo")
         let root = try HLDevalueParser.decodeLastDataNode(from: data)
 
-        let resultsRaw = root["results"] as? [[String: Any]] ?? []
+        let resultsRaw = (root["results"] as? [Any] ?? []).compactMap { $0 as? [String: Any] }
         let items = resultsRaw.compactMap(parseCard)
 
         var genres: [HLGenre] = []
